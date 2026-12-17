@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">NekoAyu</string>
+    <string name="nav_open_drawer">Открыть меню</string>
+    <string name="nav_back">Назад</string>
+    <string name="action_search">Поиск</string>
+    <string name="action_ghost_mode">Режим призрака</string>
+    <string name="action_proxy">Прокси</string>
+    <string name="action_theme_toggle">Переключить тему</string>
+    <string name="action_send">Отправить</string>
+    <string name="action_attach">Прикрепить медиа</string>
+    <string name="action_close">Закрыть</string>
+    <string name="ghost_active_banner">Режим призрака активен</string>
+    <string name="deleted_badge">Удалено</string>
+    <string name="edited_badge">Изм.</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "NekoAyu",
+  "description": "Быстрый клиент Telegram на базе Nekogram и AyuGram с режимом призрака, анти-удалением сообщений и настраиваемыми темами.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
