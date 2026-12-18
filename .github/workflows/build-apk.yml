@@ -14,18 +14,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up Android SDK 35
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
-          android-sdk: 35
-          build-tools: 35.0.0
-          platform-tools: latest
-          cmdline-tools: latest
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          log-accepted-android-sdk-licenses: false
 
       - name: Create debug keystore
         run: |
@@ -37,9 +35,28 @@ jobs:
           cp "$HOME/.android/debug.keystore" debug.keystore
 
       - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee gradle-build.log
+
+      - name: Annotate Gradle errors
+        if: failure()
+        run: |
+          if [ -f gradle-build.log ]; then
+            grep -E '(^e:|^w:|FAILURE:|What went wrong|Execution failed|error:|Exception)' gradle-build.log \
+              | sed 's/^/::error ::/' || true
+          fi
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nekoayu-build-log
+          path: gradle-build.log
+          if-no-files-found: warn
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: nekoayu-android-4.4.4
