@@ -1,0 +1,128 @@
+name: Lenovo P70 API 19 emulator tests
+
+on:
+  workflow_dispatch:
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK and API 19 ARM image
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools emulator platforms;android-35 build-tools;35.0.0 system-images;android-19;default;armeabi-v7a"
+          log-accepted-android-sdk-licenses: false
+
+      - name: Build app and instrumentation tests
+        run: |
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
+            -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+          cp "$HOME/.android/debug.keystore" debug.keystore
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+
+      - name: Create Lenovo P70-like AVD
+        run: |
+          echo "no" | avdmanager create avd --force \
+            --name lenovo-p70-api19 \
+            --package "system-images;android-19;default;armeabi-v7a" \
+            --device "Nexus 5"
+          cat >> "$HOME/.android/avd/lenovo-p70-api19.avd/config.ini" <<'EOF'
+          hw.ramSize=2048
+          hw.cpu.ncore=2
+          hw.lcd.width=720
+          hw.lcd.height=1280
+          hw.lcd.density=320
+          hw.screen.size=5.0
+          EOF
+
+      - name: Boot emulator and run smoke tests
+        run: |
+          set -euo pipefail
+          nohup emulator -avd lenovo-p70-api19 \
+            -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
+            -gpu swiftshader_indirect -memory 2048 -partition-size 1024 \
+            > emulator.log 2>&1 &
+          EMULATOR_PID=$!
+          trap 'kill "$EMULATOR_PID" 2>/dev/null || true' EXIT
+
+          adb wait-for-device
+          BOOT=""
+          for attempt in $(seq 1 120); do
+            BOOT=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+            if [ "$BOOT" = "1" ]; then break; fi
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              cat emulator.log
+              exit 1
+            fi
+            sleep 5
+          done
+          if [ "$BOOT" != "1" ]; then
+            echo "Emulator did not boot within 10 minutes"
+            tail -100 emulator.log
+            exit 1
+          fi
+
+          adb shell input keyevent 82 || true
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -1)
+          TEST_APK=$(find app/build/outputs/apk/androidTest -name '*.apk' | head -1)
+          test -n "$APK"
+          test -n "$TEST_APK"
+          apksigner sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android "$TEST_APK"
+          adb install -r "$APK"
+          adb install -r "$TEST_APK"
+          adb shell am force-stop com.aistudio.nekoayu.kxmptz
+          adb shell am instrument -w -r \
+            com.aistudio.nekoayu.kxmptz.test/android.test.InstrumentationTestRunner \
+            | tee instrumentation.log
+          grep -q 'INSTRUMENTATION_CODE: -1' instrumentation.log
+
+          adb shell uiautomator dump /sdcard/nekoayu-window.xml
+          adb pull /sdcard/nekoayu-window.xml .
+          grep -q 'NekoAyu' nekoayu-window.xml
+          adb logcat -d > logcat.txt
+
+      - name: Publish test summary
+        if: always()
+        run: |
+          if [ -f instrumentation.log ]; then
+            grep -E 'Test cases|INSTRUMENTATION_CODE|FAILURES|OK \(' instrumentation.log \
+              | sed 's/^/::notice ::/' || true
+          fi
+
+      - name: Annotate emulator failures
+        if: failure()
+        run: |
+          if [ -f instrumentation.log ]; then
+            grep -E 'FAIL|ERROR|Exception|INSTRUMENTATION_CODE' instrumentation.log \
+              | sed 's/^/::error ::/' || true
+          fi
+          if [ -f emulator.log ]; then
+            tail -80 emulator.log | sed 's/^/::error ::/' || true
+          fi
+
+      - name: Upload emulator report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lenovo-p70-emulator-report
+          path: |
+            instrumentation.log
+            logcat.txt
+            emulator.log
+            nekoayu-window.xml
+          if-no-files-found: warn
