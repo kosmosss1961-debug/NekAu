@@ -8,6 +8,7 @@
 - Используются совместимые версии Room, DataStore, Coroutines и OkHttp; версии централизованы в `gradle/libs.versions.toml`.
 - TDLib 1.8.6 содержит native-библиотеки для API-19 сборки.
 - Telegram API ID и API Hash можно ввести прямо в приложении. Они сохраняются на устройстве и не вшиваются в APK.
+- Backup отключён (`allowBackup=false`): на Android 4.4 modern backup rules не применяются, а `adb backup` мог бы экспортировать credentials и private databases. Правила для новых версий Android сохранены как дополнительная защита.
 - Поддерживаются вход по номеру, коду, паролю и QR, список чатов, сообщения, архив, настройки и прокси Telegram.
 - Системный VPN-движок в этой сборке недоступен: актуальный libbox/sing-box требует более новой версии Android (API 21+). Прокси MTProto/SOCKS для Telegram остаются доступны через TDLib.
 

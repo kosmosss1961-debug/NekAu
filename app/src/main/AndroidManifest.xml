@@ -7,7 +7,10 @@
 
     <application
         android:name=".NekoAyuApplication"
-        android:allowBackup="true"
+        <!-- API 19 does not support fullBackupContent/dataExtractionRules.
+             Disable backup so adb backup cannot export Telegram credentials
+             or the private TDLib/Room databases on Android 4.4. -->
+        android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:largeHeap="true"
