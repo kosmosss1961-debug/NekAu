@@ -23,6 +23,7 @@ import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
@@ -80,7 +81,7 @@ class TdLibClientManager private constructor(
     private val basicGroupsCache = ConcurrentHashMap<Long, TdApi.BasicGroup>()
     private val supergroupsCache = ConcurrentHashMap<Long, TdApi.Supergroup>()
     private val activeStoriesMap = ConcurrentHashMap<Long, StorySummary>()
-    private val requestedDownloads = ConcurrentHashMap.newKeySet<Int>()
+    private val requestedDownloads = Collections.newSetFromMap(ConcurrentHashMap<Int, Boolean>())
 
     private val chatRefreshSignals = Channel<Unit>(Channel.CONFLATED)
     private val ayuCacheQueue = Channel<TdApi.Message>(
