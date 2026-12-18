@@ -639,10 +639,23 @@ jobs:
       - name: Upload release assets
         run: |
           set -euo pipefail
-          gh release upload "$RELEASE_TAG" \
-            release-assets/NekoAyu-android-4.4.4-debug.apk \
-            release-assets/gradle-build.log \
-            release-assets/lenovo-p70-emulator-report.zip \
-            "release-assets/NekAu-$RELEASE_TAG-source.zip" \
-            release-assets/RELEASE_NOTES.md \
-            --repo "$GH_REPO" --clobber
+          assets=(
+            release-assets/NekoAyu-android-4.4.4-debug.apk
+            release-assets/gradle-build.log
+            release-assets/lenovo-p70-emulator-report.zip
+            "release-assets/NekAu-$RELEASE_TAG-source.zip"
+            release-assets/RELEASE_NOTES.md
+          )
+          for asset in "${assets[@]}"; do
+            echo "Uploading $asset"
+            set +e
+            gh release upload "$RELEASE_TAG" "$asset" --repo "$GH_REPO" --clobber > upload-one.log 2>&1
+            rc=$?
+            set -e
+            if [ "$rc" -ne 0 ]; then
+              cat upload-one.log
+              echo "::error::Failed to upload $asset (exit $rc)"
+              tail -c 4000 upload-one.log | base64 -w0 | sed 's/^/::error::UPLOAD_LOG_BASE64=/' || true
+              exit "$rc"
+            fi
+          done
