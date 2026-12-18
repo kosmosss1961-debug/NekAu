@@ -186,6 +186,14 @@ jobs:
             tail -c 4000 sdkmanager-arm.log | base64 -w0 | sed 's/^/::error::SDK_LOG_BASE64=/' || true
             exit "$SDK_STATUS"
           fi
+          KERNEL_DIR="$ANDROID_HOME/system-images/android-19/google_apis/armeabi-v7a"
+          if [ -f "$KERNEL_DIR/kernel-ranchu" ]; then
+            cp "$KERNEL_DIR/kernel-ranchu" kernel-ranchu
+          else
+            echo "::error::API 19 kernel-ranchu was not found in $KERNEL_DIR"
+            find "$KERNEL_DIR" -maxdepth 2 -type f -print || true
+            exit 1
+          fi
 
       - name: Build app and instrumentation tests
         run: |
@@ -426,7 +434,7 @@ jobs:
           for filename in (
               "instrumentation.log", "logcat.txt", "device-info.txt", "cpuinfo.txt",
               "native-inspect.txt", "emulator.log", "libleveldbjni-system.so",
-              "avd-config.ini", "hardware-qemu.ini",
+              "kernel-ranchu", "avd-config.ini", "hardware-qemu.ini",
           ):
               try:
                   with open(filename, "rb") as source:
@@ -463,6 +471,7 @@ jobs:
             cpuinfo.txt
             native-inspect.txt
             libleveldbjni-system.so
+            kernel-ranchu
             avd-config.ini
             hardware-qemu.ini
             emulator.log
