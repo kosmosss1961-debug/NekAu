@@ -197,6 +197,23 @@ jobs:
           cp "$HOME/.android/debug.keystore" debug.keystore
           set -o pipefail
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace 2>&1 | tee gradle-android-test.log
+          {
+            echo 'TDLib AAR files:'
+            find "$HOME/.gradle/caches/modules-2/files-2.1/com.github.tdlibx" -type f -print 2>/dev/null || true
+            echo 'Native libraries in debug APK:'
+            unzip -l app/build/outputs/apk/debug/app-debug.apk 'lib/*' || true
+            rm -rf native-inspect
+            mkdir -p native-inspect
+            unzip -q app/build/outputs/apk/debug/app-debug.apk 'lib/*' -d native-inspect || true
+            TD_SO=$(find native-inspect -path '*/armeabi-v7a/libtdjni.so' -print -quit)
+            if [ -n "$TD_SO" ]; then
+              echo "Inspecting $TD_SO"
+              file "$TD_SO"
+              readelf -h "$TD_SO"
+              readelf -A "$TD_SO" || true
+              readelf -d "$TD_SO" | grep -E 'NEEDED|SONAME' || true
+            fi
+          } > native-inspect.txt 2>&1
 
       - name: Create Lenovo P70-like AVD
         run: |
@@ -284,14 +301,20 @@ jobs:
             com.aistudio.nekoayu.kxmptz.test/androidx.test.runner.AndroidJUnitRunner \
             | tee instrumentation.log
           adb logcat -d > logcat.txt
+          {
+            adb shell getprop ro.product.cpu.abi
+            adb shell getprop ro.product.cpu.abilist
+            adb shell cat /proc/cpuinfo
+            adb shell cat /proc/cpuinfo | grep -E 'Processor|model name|CPU architecture|CPU variant|CPU part'
+          } > device-info.txt 2>&1 || true
           if ! grep -q 'INSTRUMENTATION_CODE: -1' instrumentation.log; then
             echo '::error::Instrumentation tests failed'
             grep -E 'FAIL|ERROR|Exception|Test|INSTRUMENTATION_CODE' instrumentation.log \
               | head -20 | sed 's/^/::error::/' || true
-            tail -c 6000 instrumentation.log | base64 -w0 \
-              | sed 's/^/::error::INSTRUMENTATION_LOG_BASE64=/' || true
-            grep -E 'AndroidRuntime|FATAL|tdjni|TDLib|NekoAyu|MainActivity' logcat.txt \
-              | tail -c 4000 | base64 -w0 | sed 's/^/::error::LOGCAT_BASE64=/' || true
+            grep -E 'SIGILL|Illegal instruction|libtdjni|tdjni|TDLib|FATAL EXCEPTION|AndroidRuntime|Native crash|pc  |#[0-9]+' logcat.txt \
+              | tail -80 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/^/::error::CRASH_LOG=/' || true
+            cat device-info.txt native-inspect.txt 2>/dev/null \
+              | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e 's/^/::error::DEVICE_AND_NATIVE=/' || true
             exit 1
           fi
 
@@ -337,6 +360,8 @@ jobs:
             emulator-install.log
             avdmanager.log
             logcat.txt
+            device-info.txt
+            native-inspect.txt
             emulator.log
             nekoayu-window.xml
           if-no-files-found: warn
