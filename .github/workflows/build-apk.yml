@@ -155,7 +155,21 @@ jobs:
           packages: "platform-tools emulator platforms;android-35 build-tools;35.0.0 system-images;android-19;default;armeabi-v7a"
           log-accepted-android-sdk-licenses: false
 
-      - name: Install ARM-compatible emulator and API 19 image
+      - name: Install legacy ARM-compatible emulator binary
+        run: |
+          set -euo pipefail
+          ZIP="emulator-linux_x64-11525734.zip"
+          cp "$ANDROID_HOME/emulator/package.xml" emulator-package.xml
+          rm -rf "$ANDROID_HOME/emulator"
+          curl -fL --retry 3 --connect-timeout 20 \
+            "https://dl.google.com/android/repository/$ZIP" -o "$ZIP" 2>&1 | tee emulator-install.log
+          echo "7e2244a13c3a4c932c74bc198885034052d77d4b7fa0f8ab9e4d2ac5a066674d  $ZIP" | sha256sum -c -
+          unzip -q "$ZIP" -d "$ANDROID_HOME"
+          cp emulator-package.xml "$ANDROID_HOME/emulator/package.xml"
+          python3 -c 'import re,sys; p=sys.argv[1]; s=open(p).read(); s,n=re.subn(r"(<revision>\s*<major>)\d+(</major>\s*<minor>)\d+(</minor>\s*<micro>)\d+(</micro>)",r"\g<1>34\2>1\3>19\4",s,count=1); assert n == 1, "emulator revision not found"; open(p,"w").write(s)' "$ANDROID_HOME/emulator/package.xml"
+          rm -f "$ZIP"
+
+      - name: Install API 19 Google APIs image
         run: |
           set -o pipefail
           SDKMANAGER=$(command -v sdkmanager || true)
@@ -163,10 +177,8 @@ jobs:
             SDKMANAGER="$ANDROID_HOME/cmdline-tools/22.0/bin/sdkmanager"
           fi
           echo "Using SDK manager: $SDKMANAGER"
-          rm -rf "$ANDROID_HOME/emulator"
           set +e
-          "$SDKMANAGER" "emulator;34.1.19" \
-            "system-images;android-19;google_apis;armeabi-v7a" 2>&1 | tee sdkmanager-arm.log
+          "$SDKMANAGER" "system-images;android-19;google_apis;armeabi-v7a" 2>&1 | tee sdkmanager-arm.log
           SDK_STATUS=${PIPESTATUS[0]}
           set -e
           if [ "$SDK_STATUS" -ne 0 ]; then
@@ -312,6 +324,7 @@ jobs:
             instrumentation.log
             gradle-android-test.log
             sdkmanager-arm.log
+            emulator-install.log
             avdmanager.log
             logcat.txt
             emulator.log
