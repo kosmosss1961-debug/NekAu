@@ -43,8 +43,8 @@ public class MainActivitySmokeTest extends ActivityInstrumentationTestCase2<Main
     }
 
     public void testTdLibNativeLibraryLoads() throws Exception {
-        TdApi.Object version = Client.execute(new TdApi.GetOption("version"));
-        assertNotNull("TDLib did not return a version", version);
+        TdApi.OptionValue version = Client.execute(new TdApi.GetOption("version"));
+        assertTrue("TDLib did not return a version string", version instanceof TdApi.OptionValueString);
     }
 
     private static boolean hasText(View root, String expected) {
