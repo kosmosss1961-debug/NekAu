@@ -414,9 +414,21 @@ jobs:
             exit 1
           fi
 
-          adb shell uiautomator dump /sdcard/nekoayu-window.xml
+          # ActivityScenario.close() finishes the test activities.  Start the
+          # launcher activity again before checking the visible window.
+          timeout 30s adb shell am start -W \
+            -a android.intent.action.MAIN \
+            -c android.intent.category.LAUNCHER \
+            com.aistudio.nekoayu.kxmptz | tee uiautomator-launch.log
+          adb shell input keyevent 82 || true
+          timeout 30s adb shell uiautomator dump /sdcard/nekoayu-window.xml \
+            2>&1 | tee uiautomator.log
           adb pull /sdcard/nekoayu-window.xml .
-          grep -q 'NekoAyu' nekoayu-window.xml
+          if ! grep -q 'NekoAyu' nekoayu-window.xml; then
+            echo '::error::NekoAyu window title is missing from the UI hierarchy'
+            head -c 4000 nekoayu-window.xml | sed 's/^/::error::UI_XML=/' || true
+            exit 1
+          fi
           adb logcat -d > logcat.txt
 
       - name: Publish test summary
@@ -466,6 +478,7 @@ jobs:
               "instrumentation.log", "logcat.txt", "device-info.txt", "cpuinfo.txt",
               "native-inspect.txt", "emulator.log", "libleveldbjni-system.so",
               "kernel-ranchu-api19", "kernel-ranchu-neon", "avd-config.ini", "hardware-qemu.ini",
+              "nekoayu-window.xml", "uiautomator.log", "uiautomator-launch.log",
           ):
               try:
                   with open(filename, "rb") as source:
@@ -508,4 +521,6 @@ jobs:
             hardware-qemu.ini
             emulator.log
             nekoayu-window.xml
+            uiautomator.log
+            uiautomator-launch.log
           if-no-files-found: warn
