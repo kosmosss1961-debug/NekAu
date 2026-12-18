@@ -33,6 +33,7 @@ class TdLibClientManager private constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val computeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val credentialsPrefs = context.getSharedPreferences("telegram_credentials", Context.MODE_PRIVATE)
 
     @Volatile
     private var client: Client? = null
@@ -115,12 +116,36 @@ class TdLibClientManager private constructor(
 
     fun hasValidApiCredentials(): Boolean {
         val apiId = parsedApiId()
-        val apiHash = BuildConfig.TELEGRAM_API_HASH.trim()
+        val apiHash = configuredApiHash().trim()
         return apiId > 0 && apiHash.isNotEmpty() && apiHash != "YOUR_TELEGRAM_API_HASH"
     }
 
-    private fun parsedApiId(): Int =
+    private fun parsedApiId(): Int = credentialsPrefs.getInt(
+        "api_id",
         BuildConfig.TELEGRAM_API_ID.trim().toIntOrNull() ?: 0
+    )
+
+    private fun configuredApiHash(): String = credentialsPrefs.getString(
+        "api_hash",
+        BuildConfig.TELEGRAM_API_HASH
+    ).orEmpty()
+
+    /** Allows the APK to be configured on the device without rebuilding it. */
+    fun setApiCredentials(apiId: Int, apiHash: String) {
+        if (apiId <= 0 || apiHash.trim().isEmpty()) return
+        credentialsPrefs.edit()
+            .putInt("api_id", apiId)
+            .putString("api_hash", apiHash.trim())
+            .apply()
+        val activeClient = client
+        client = null
+        _authState.value = TelegramAuthState.Initializing
+        activeClient?.send(TdApi.Close()) {}
+        scope.launch {
+            delay(500L)
+            initialize()
+        }
+    }
 
     @Synchronized
     fun initialize() {
@@ -346,7 +371,7 @@ class TdLibClientManager private constructor(
                     useMessageDatabase = true
                     useSecretChats = true
                     apiId = parsedApiId()
-                    apiHash = BuildConfig.TELEGRAM_API_HASH.trim()
+                    apiHash = configuredApiHash().trim()
                     systemLanguageCode = Locale.getDefault().language.ifBlank { "ru" }
                     deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
                     systemVersion = "Android ${Build.VERSION.RELEASE}"

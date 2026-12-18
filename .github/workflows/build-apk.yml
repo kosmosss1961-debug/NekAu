@@ -9,6 +9,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -43,7 +45,7 @@ jobs:
         if: failure()
         run: |
           if [ -f gradle-build.log ]; then
-            grep -E '(^e:|^w:|FAILURE:|What went wrong|Execution failed|error:|Exception)' gradle-build.log \
+            grep -E '(^e:|^w:|FAILURE:|What went wrong|Execution failed|error:|Exception|Manifest merger|minSdk|uses-sdk)' gradle-build.log \
               | sed 's/^/::error ::/' || true
           fi
 
@@ -54,6 +56,41 @@ jobs:
           name: nekoayu-build-log
           path: gradle-build.log
           if-no-files-found: warn
+
+      - name: Create APK blob for sandbox download
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import urllib.request
+
+          apk_path = "app/build/outputs/apk/debug/app-debug.apk"
+          with open(apk_path, "rb") as apk_file:
+              encoded = base64.b64encode(apk_file.read()).decode("ascii")
+          payload = json.dumps({"content": encoded, "encoding": "base64"}).encode("utf-8")
+          repository = os.environ["GITHUB_REPOSITORY"]
+          request = urllib.request.Request(
+              "https://api.github.com/repos/%s/git/blobs" % repository,
+              data=payload,
+              method="POST",
+              headers={
+                  "Authorization": "token " + os.environ["GH_TOKEN"],
+                  "Accept": "application/vnd.github+json",
+                  "Content-Type": "application/json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              },
+          )
+          with urllib.request.urlopen(request, timeout=180) as response:
+              blob = json.load(response)
+          message = "APK_BLOB_SHA=" + blob["sha"]
+          print("::notice::" + message)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\\n" + message + "\\n")
+          PY
 
       - name: Upload APK
         if: success()

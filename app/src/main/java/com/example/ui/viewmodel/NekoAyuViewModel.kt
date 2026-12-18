@@ -210,6 +210,9 @@ class NekoAyuViewModel(application: Application) {
     }
 
     // Auth Actions
+    fun setTelegramApiCredentials(apiId: Int, apiHash: String) =
+        tdLibManager.setApiCredentials(apiId, apiHash)
+
     fun submitPhone(phone: String) = tdLibManager.submitPhoneNumber(phone)
     fun submitCode(code: String) = tdLibManager.submitAuthCode(code)
     fun submitPassword(password: String) = tdLibManager.submitPassword(password)

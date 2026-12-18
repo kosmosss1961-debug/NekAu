@@ -93,6 +93,8 @@ class MainActivity : Activity() {
     private var phoneInput = ""
     private var codeInput = ""
     private var passwordInput = ""
+    private var apiIdInput = ""
+    private var apiHashInput = ""
     private var messageInput = ""
     private var proxyServerInput = ""
     private var proxyPortInput = ""
@@ -236,7 +238,17 @@ class MainActivity : Activity() {
 
         when (val state = authState) {
             is TelegramAuthState.MissingApiCredentials -> {
-                box.addView(themedText("Не заданы Telegram API ID и API Hash. Добавьте их в .env перед сборкой или используйте runtime-настройки.", 15f))
+                box.addView(themedText("Введите свои Telegram API ID и API Hash (my.telegram.org). Они сохранятся только на этом устройстве.", 15f))
+                box.addView(themedInput("Telegram API ID", apiIdInput, InputTypes.NUMBER) { apiIdInput = it })
+                box.addView(themedInput("Telegram API Hash", apiHashInput) { apiHashInput = it })
+                box.addView(themedButton("Сохранить и продолжить", primary = true) {
+                    val id = apiIdInput.toIntOrNull() ?: 0
+                    if (id <= 0 || apiHashInput.isBlank()) {
+                        Toast.makeText(this, "Укажите корректные API ID и API Hash", Toast.LENGTH_LONG).show()
+                    } else {
+                        viewModel.setTelegramApiCredentials(id, apiHashInput)
+                    }
+                })
             }
             is TelegramAuthState.WaitQrCode -> {
                 box.addView(sectionTitle("Вход по QR-коду"))
@@ -756,7 +768,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         messageJob?.cancel()
         uiScope.cancel()
-        if (isFinishing) viewModel.clear()
+        viewModel.clear()
         super.onDestroy()
     }
 
