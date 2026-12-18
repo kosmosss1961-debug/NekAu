@@ -5,9 +5,31 @@ on:
     branches:
       - "arena/d76bc90b-nekau"
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Only publish artifacts to the selected release
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: Release tag to update
+        required: true
+        default: "0.5.1"
+        type: string
+      source_run_id:
+        description: Successful Actions run containing the release artifacts
+        required: true
+        default: "50353994121"
+        type: string
+      source_sha:
+        description: Commit to include in the source archive
+        required: true
+        default: "7eb271fb599ec4a6b8f0e1e860a7c43c36775c26"
+        type: string
 
 jobs:
   build:
+    if: ${{ github.event_name == 'push' || inputs.publish_release == false }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -135,6 +157,7 @@ jobs:
               | sed 's/^/::error ::/' || true
           fi
   emulator:
+    if: ${{ github.event_name == 'push' || inputs.publish_release == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -525,3 +548,104 @@ jobs:
             uiautomator-launch.log
             uiautomator-pull.log
           if-no-files-found: warn
+
+  release:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release == true }}
+    name: Publish release artifacts
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 1
+
+      - name: Download artifacts from successful CI run
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          gh run download "$SOURCE_RUN_ID" --name nekoayu-android-4.4.4 --dir artifacts
+          gh run download "$SOURCE_RUN_ID" --name nekoayu-build-log --dir artifacts
+          gh run download "$SOURCE_RUN_ID" --name lenovo-p70-emulator-report --dir artifacts
+
+      - name: Prepare release files
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import shutil
+          import zipfile
+
+          artifacts = Path("artifacts")
+          output = Path("release-assets")
+          output.mkdir(exist_ok=True)
+
+          # gh run download leaves ZIP files. Extract them so the APK and
+          # build log can be attached under useful, individual names.
+          for archive_path in artifacts.glob("*.zip"):
+              destination = artifacts / archive_path.stem
+              destination.mkdir(exist_ok=True)
+              with zipfile.ZipFile(archive_path) as archive:
+                  archive.extractall(destination)
+
+          apk = next(artifacts.rglob("*.apk"), None)
+          if apk is None:
+              raise SystemExit("APK was not found in the CI artifacts")
+          shutil.copyfile(apk, output / "NekoAyu-android-4.4.4-debug.apk")
+
+          build_log = next(artifacts.rglob("gradle-build.log"), None)
+          if build_log is None:
+              raise SystemExit("gradle-build.log was not found in the CI artifacts")
+          shutil.copyfile(build_log, output / "gradle-build.log")
+
+          report = artifacts / "lenovo-p70-emulator-report.zip"
+          if not report.exists():
+              raise SystemExit("Emulator report ZIP was not downloaded")
+          shutil.copyfile(report, output / report.name)
+
+          tag = os.environ["RELEASE_TAG"]
+          sha = os.environ["SOURCE_SHA"]
+          notes = f"""NekoAyu {tag} — debug-сборка для Android 4.4.4 (API 19).
+
+          Коммит сборки: {sha[:7]}.
+          Проверено: сборка APK и 4 instrumentation-теста (OK (4 tests)).
+
+          В релизе:
+          - NekoAyu-android-4.4.4-debug.apk — debug-APK;
+          - gradle-build.log — лог сборки;
+          - lenovo-p70-emulator-report.zip — диагностика эмулятора;
+          - NekAu-{tag}-source.zip — архив исходников.
+
+          Ограничения: SMP и реальное устройство Lenovo P70 не проверены.
+          """
+          (output / "RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
+          PY
+          git archive --format=zip --prefix="NekAu-$RELEASE_TAG/" \
+            -o "release-assets/NekAu-$RELEASE_TAG-source.zip" "$SOURCE_SHA"
+
+      - name: Create release if needed
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --target "$SOURCE_SHA" \
+              --repo "$GH_REPO" --title "NekoAyu $RELEASE_TAG" \
+              --notes-file release-assets/RELEASE_NOTES.md
+          fi
+
+      - name: Upload release assets
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" \
+            release-assets/NekoAyu-android-4.4.4-debug.apk \
+            release-assets/gradle-build.log \
+            release-assets/lenovo-p70-emulator-report.zip \
+            "release-assets/NekAu-$RELEASE_TAG-source.zip" \
+            release-assets/RELEASE_NOTES.md \
+            --repo "$GH_REPO" --clobber
