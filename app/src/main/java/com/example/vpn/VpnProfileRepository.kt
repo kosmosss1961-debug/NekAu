@@ -84,8 +84,8 @@ class VpnProfileRepository(private val context: Context) {
                 .header("User-Agent", "NekoAyu/1.0 (sing-box; Android)")
                 .build()
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                resp.body?.string().orEmpty()
+                if (!resp.isSuccessful()) error("HTTP ${resp.code()}")
+                resp.body()?.string().orEmpty()
             }
         }
     }
