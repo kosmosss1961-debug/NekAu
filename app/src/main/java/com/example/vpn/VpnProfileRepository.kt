@@ -53,7 +53,10 @@ class VpnProfileRepository(private val context: Context) {
             val merged = (newProfiles + current).distinctBy { it.rawUri }
             prefs[Keys.PROFILES_JSON] = json.encodeToString(merged)
             if (prefs[Keys.SELECTED_ID] == null || current.isEmpty()) {
-                prefs[Keys.SELECTED_ID] = newProfiles.first().id
+                val firstRetainedNewProfile = merged.firstOrNull { candidate ->
+                    newProfiles.any { it.id == candidate.id }
+                }
+                prefs[Keys.SELECTED_ID] = firstRetainedNewProfile?.id ?: merged.first().id
             }
         }
     }
@@ -72,7 +75,11 @@ class VpnProfileRepository(private val context: Context) {
             val updated = current.filterNot { it.id == profileId }
             prefs[Keys.PROFILES_JSON] = json.encodeToString(updated)
             if (prefs[Keys.SELECTED_ID] == profileId) {
-                prefs[Keys.SELECTED_ID] = updated.firstOrNull()?.id ?: ""
+                if (updated.isEmpty()) {
+                    prefs.remove(Keys.SELECTED_ID)
+                } else {
+                    prefs[Keys.SELECTED_ID] = updated.first().id
+                }
             }
         }
     }

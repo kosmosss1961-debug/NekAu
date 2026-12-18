@@ -60,6 +60,7 @@ class NekoAyuViewModel(application: Application) {
 
     val authState: StateFlow<TelegramAuthState> = tdLibManager.authState
     val connectionStatus: StateFlow<ConnectionStatus> = tdLibManager.connectionStatus
+    val operationErrors = tdLibManager.operationErrors
     val currentUser: StateFlow<TelegramUserProfile?> = tdLibManager.currentUser
     val stories: StateFlow<List<StorySummary>> = tdLibManager.stories
     val proxies: StateFlow<List<ProxyItem>> = tdLibManager.proxies
@@ -268,7 +269,11 @@ class NekoAyuViewModel(application: Application) {
         onResult: (Result<Unit>) -> Unit
     ) {
         viewModelScope.launch {
-            val res = tdLibManager.addProxy(server, port, kind, secretOrUsername, password)
+            val res = try {
+                tdLibManager.addProxy(server, port, kind, secretOrUsername, password)
+            } catch (error: Throwable) {
+                Result.failure(error)
+            }
             onResult(res)
         }
     }

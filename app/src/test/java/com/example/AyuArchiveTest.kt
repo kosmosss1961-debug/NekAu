@@ -89,4 +89,25 @@ class AyuArchiveTest {
         assertEquals(1, history.size)
         assertEquals("Первая версия", history.first().previousText)
     }
+
+    @Test
+    fun `duplicate content update does not create a fake edit`() = runBlocking {
+        repo.cacheIncomingOrLoadedMessage(
+            chatId = 300L,
+            messageId = 20L,
+            senderId = 99L,
+            senderName = "Борис",
+            textContent = "Без изменений",
+            mediaType = "TEXT",
+            timestampSeconds = 1700000200,
+            isOutgoing = false,
+            replyToMessageId = null
+        )
+
+        repo.recordMessageEdited(300L, 20L, "Без изменений", "TEXT", saveHistory = true)
+
+        val message = repo.observeMessagesForChat(300L).first().single()
+        assertEquals(0, message.editCount)
+        assertTrue(repo.observeEditHistory(300L, 20L).first().isEmpty())
+    }
 }

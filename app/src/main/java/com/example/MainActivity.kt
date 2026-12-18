@@ -130,6 +130,11 @@ class MainActivity : Activity() {
         }
         uiScope.launch { viewModel.settings.collect { settings = it; render() } }
         uiScope.launch { viewModel.connectionStatus.collect { render() } }
+        uiScope.launch {
+            viewModel.operationErrors.collect { message ->
+                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+            }
+        }
         uiScope.launch { viewModel.currentUser.collect { currentUser = it; render() } }
         uiScope.launch { viewModel.filteredChats.collect { chats = it; render() } }
         uiScope.launch { viewModel.folderTabs.collect { folders = it; render() } }

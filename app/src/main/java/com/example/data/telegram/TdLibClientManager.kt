@@ -14,13 +14,16 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
@@ -67,6 +70,9 @@ class TdLibClientManager private constructor(
 
     private val _connectionStatus = MutableStateFlow(ConnectionStatus.CONNECTING)
     val connectionStatus: StateFlow<ConnectionStatus> = _connectionStatus.asStateFlow()
+
+    private val _operationErrors = MutableSharedFlow<String>(extraBufferCapacity = 32)
+    val operationErrors: SharedFlow<String> = _operationErrors
 
     private val _currentUser = MutableStateFlow<TelegramUserProfile?>(null)
     val currentUser: StateFlow<TelegramUserProfile?> = _currentUser.asStateFlow()
@@ -230,6 +236,14 @@ class TdLibClientManager private constructor(
 
     private fun requestChatListRefresh() {
         chatRefreshSignals.trySend(Unit)
+    }
+
+    private fun reportOperationError(action: String, result: TdApi.Object) {
+        if (result is TdApi.Error) {
+            _operationErrors.tryEmit(
+                "$action: ${TelegramInput.errorMessage(result.code, result.message)}"
+            )
+        }
     }
 
     private fun onClientUpdate(generation: Int, obj: TdApi.Object) {
@@ -713,12 +727,25 @@ class TdLibClientManager private constructor(
 
     fun loadChats(limit: Int = 40) {
         val effectiveLimit = if (currentSettings.performanceLiteMode) minOf(limit, 20) else limit
-        client?.send(TdApi.LoadChats(TdApi.ChatListMain(), effectiveLimit)) {}
+        val activeClient = client ?: run {
+            _operationErrors.tryEmit("TDLib ещё не подключён")
+            return
+        }
+        activeClient.send(TdApi.LoadChats(TdApi.ChatListMain(), effectiveLimit)) { res ->
+            reportOperationError("Не удалось загрузить чаты", res)
+        }
     }
 
     fun loadChatHistory(chatId: Long, fromMessageId: Long = 0L, limit: Int = 35) {
         activeOpenChatId = chatId
-        client?.send(TdApi.GetChatHistory(chatId, fromMessageId, 0, limit, false)) { res ->
+        val activeClient = client ?: run {
+            _operationErrors.tryEmit("TDLib ещё не подключён")
+            return
+        }
+        activeClient.send(TdApi.GetChatHistory(chatId, fromMessageId, 0, limit, false)) { res ->
+            if (res is TdApi.Error) {
+                reportOperationError("Не удалось загрузить историю", res)
+            }
             if (res is TdApi.Messages) {
                 val parsed = res.messages.map { tdMsg ->
                     ayuCacheQueue.trySend(tdMsg)
@@ -759,7 +786,9 @@ class TdLibClientManager private constructor(
         if (currentSettings.ghostModeEnabled && currentSettings.ghostDontViewStories) {
             return
         }
-        client?.send(TdApi.OpenStory(chatId, storyId)) {}
+        client?.send(TdApi.OpenStory(chatId, storyId)) { res ->
+            reportOperationError("Не удалось открыть историю", res)
+        }
     }
 
     fun sendTextMessage(
@@ -874,9 +903,13 @@ class TdLibClientManager private constructor(
     fun toggleReaction(chatId: Long, messageId: Long, emoji: String, currentlyChosen: Boolean) {
         val reactionType = TdApi.ReactionTypeEmoji(emoji)
         if (currentlyChosen) {
-            client?.send(TdApi.RemoveMessageReaction(chatId, messageId, reactionType)) {}
+            client?.send(TdApi.RemoveMessageReaction(chatId, messageId, reactionType)) { res ->
+                reportOperationError("Не удалось изменить реакцию", res)
+            }
         } else {
-            client?.send(TdApi.AddMessageReaction(chatId, messageId, reactionType, false, true)) {}
+            client?.send(TdApi.AddMessageReaction(chatId, messageId, reactionType, false, true)) { res ->
+                reportOperationError("Не удалось изменить реакцию", res)
+            }
         }
     }
 
@@ -887,16 +920,21 @@ class TdLibClientManager private constructor(
             _translatingKeys.update { it - key }
             if (res is TdApi.FormattedText) {
                 _translatedTexts.update { it + (key to res.text) }
+            } else {
+                reportOperationError("Не удалось перевести сообщение", res)
             }
         }
     }
 
     fun deleteMessageForSelf(chatId: Long, messageId: Long, revokeForAll: Boolean) {
-        client?.send(TdApi.DeleteMessages(chatId, longArrayOf(messageId), revokeForAll)) {}
+        client?.send(TdApi.DeleteMessages(chatId, longArrayOf(messageId), revokeForAll)) { res ->
+            reportOperationError("Не удалось удалить сообщение", res)
+        }
     }
 
     fun refreshProxies() {
         client?.send(TdApi.GetProxies()) { res ->
+            reportOperationError("Не удалось загрузить прокси", res)
             if (res is TdApi.Proxies) {
                 val mapped = res.proxies.map { tdProxy ->
                     val (kind, secret) = when (val type = tdProxy.type) {
@@ -925,7 +963,14 @@ class TdLibClientManager private constructor(
         kind: ProxyKind,
         secretOrUsername: String,
         password: String
-    ): Result<Unit> = suspendCancellableCoroutine { cont ->
+    ): Result<Unit> = withTimeoutOrNull(15_000L) {
+        suspendCancellableCoroutine { cont ->
+        if (server.isBlank() || port !in 1..65535 ||
+            (kind == ProxyKind.MTPROTO && secretOrUsername.isBlank())
+        ) {
+            cont.resume(Result.failure(IllegalArgumentException("Укажите корректные данные прокси")))
+            return@suspendCancellableCoroutine
+        }
         val activeClient = client
         if (activeClient == null) {
             cont.resume(Result.failure(IllegalStateException("TDLib не инициализирован")))
@@ -937,6 +982,7 @@ class TdLibClientManager private constructor(
             ProxyKind.HTTP -> TdApi.ProxyTypeHttp(secretOrUsername.trim(), password, false)
         }
         activeClient.send(TdApi.AddProxy(server.trim(), port, true, proxyType)) { res ->
+            if (!cont.isActive) return@send
             when (res) {
                 is TdApi.Proxy -> {
                     refreshProxies()
@@ -948,18 +994,28 @@ class TdLibClientManager private constructor(
                 else -> cont.resume(Result.success(Unit))
             }
         }
-    }
+        }
+    } ?: Result.failure(IllegalStateException("Telegram не ответил на добавление прокси"))
 
     fun enableProxy(proxyId: Int) {
-        client?.send(TdApi.EnableProxy(proxyId)) { refreshProxies() }
+        client?.send(TdApi.EnableProxy(proxyId)) { res ->
+            reportOperationError("Не удалось включить прокси", res)
+            refreshProxies()
+        }
     }
 
     fun disableProxy() {
-        client?.send(TdApi.DisableProxy()) { refreshProxies() }
+        client?.send(TdApi.DisableProxy()) { res ->
+            reportOperationError("Не удалось отключить прокси", res)
+            refreshProxies()
+        }
     }
 
     fun removeProxy(proxyId: Int) {
-        client?.send(TdApi.RemoveProxy(proxyId)) { refreshProxies() }
+        client?.send(TdApi.RemoveProxy(proxyId)) { res ->
+            reportOperationError("Не удалось удалить прокси", res)
+            refreshProxies()
+        }
     }
 
     fun pingProxy(proxyId: Int) {
@@ -982,7 +1038,9 @@ class TdLibClientManager private constructor(
     }
 
     fun logOut() {
-        client?.send(TdApi.LogOut()) {}
+        client?.send(TdApi.LogOut()) { res ->
+            reportOperationError("Не удалось завершить сеанс", res)
+        }
     }
 
     private fun updateChatPosition(chat: TdApi.Chat, pos: TdApi.ChatPosition) {
@@ -1114,7 +1172,9 @@ class TdLibClientManager private constructor(
         _liveMessagesByChat.update { current ->
             val list = current[chatId] ?: return@update current
             val updated = list.map { msg ->
-                if (msg.id == messageId) {
+                if (msg.id == messageId &&
+                    (msg.text != text || msg.mediaType != mediaType || msg.spans != spans)
+                ) {
                     msg.copy(
                         text = text,
                         mediaType = mediaType,

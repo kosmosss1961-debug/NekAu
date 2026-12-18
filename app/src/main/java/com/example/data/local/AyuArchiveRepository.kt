@@ -69,6 +69,7 @@ class AyuArchiveRepository(private val dao: AyuArchiveDao) {
         val existing = dao.getMessageByKey(key)
         val now = System.currentTimeMillis()
         if (existing != null) {
+            if (existing.textContent == newText && existing.mediaType == mediaType) return
             if (saveHistory && existing.textContent.isNotBlank() && existing.textContent != newText) {
                 dao.insertEditHistory(
                     MessageEditHistoryEntity(
