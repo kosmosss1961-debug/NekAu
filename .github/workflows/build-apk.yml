@@ -553,6 +553,9 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release == true }}
     name: Publish release artifacts
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
