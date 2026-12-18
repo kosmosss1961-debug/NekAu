@@ -120,3 +120,7 @@ jobs:
               print("::error::APK export failed: %s" % error)
               raise
           PY
+
+      - name: Run unit tests
+        if: success()
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
