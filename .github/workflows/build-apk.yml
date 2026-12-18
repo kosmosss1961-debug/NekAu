@@ -232,22 +232,23 @@ jobs:
         run: |
           if [ -f instrumentation.log ]; then
             grep -E 'Test cases|INSTRUMENTATION_CODE|FAILURES|OK \(' instrumentation.log \
-              | sed 's/^/::notice ::/' || true
+              | sed 's/^/::notice::/' || true
           fi
 
       - name: Annotate emulator failures
         if: failure()
         run: |
           if [ -f gradle-android-test.log ]; then
-            grep -E '(^e:|FAILED|Failed|Exception|Error|Could not|Unsupported|error:)' gradle-android-test.log \
-              | sed 's/^/::error ::/' || true
+            tail -100 gradle-android-test.log | sed 's/^/::error::/' || true
+          else
+            echo '::error::Gradle Android test log is missing; failure occurred before Gradle started'
           fi
           if [ -f instrumentation.log ]; then
             grep -E 'FAIL|ERROR|Exception|INSTRUMENTATION_CODE' instrumentation.log \
-              | sed 's/^/::error ::/' || true
+              | sed 's/^/::error::/' || true
           fi
           if [ -f emulator.log ]; then
-            tail -80 emulator.log | sed 's/^/::error ::/' || true
+            tail -80 emulator.log | sed 's/^/::error::/' || true
           fi
 
       - name: Upload emulator report
