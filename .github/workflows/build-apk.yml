@@ -188,12 +188,41 @@ jobs:
           fi
           KERNEL_DIR="$ANDROID_HOME/system-images/android-19/google_apis/armeabi-v7a"
           if [ -f "$KERNEL_DIR/kernel-ranchu" ]; then
-            cp "$KERNEL_DIR/kernel-ranchu" kernel-ranchu
+            cp "$KERNEL_DIR/kernel-ranchu" kernel-ranchu-api19
           else
             echo "::error::API 19 kernel-ranchu was not found in $KERNEL_DIR"
             find "$KERNEL_DIR" -maxdepth 2 -type f -print || true
             exit 1
           fi
+
+      - name: Install NEON-enabled Ranchu kernel for compatibility test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # This is a diagnostic compatibility pair, not the shipped image.
+          # The API 19 kernel has CONFIG_NEON disabled; this historical
+          # QEMU2 kernel has NEON, SMP and PSCI enabled and no LPAE.
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import urllib.request
+
+          blob = "c8836f32ef85834df2be4c063976cff7dd867392"
+          url = "https://api.github.com/repos/msft-mirror-aosp/platform.prebuilts.qemu-kernel/git/blobs/" + blob
+          request = urllib.request.Request(url, headers={
+              "Authorization": "token " + os.environ["GH_TOKEN"],
+              "Accept": "application/vnd.github+json",
+          })
+          with urllib.request.urlopen(request, timeout=90) as response:
+              payload = json.load(response)
+          data = base64.b64decode(payload["content"])
+          with open("kernel-ranchu-neon", "wb") as output:
+              output.write(data)
+          PY
+          echo "da2a5a895310a55ae6822bd5fbc6bea3a9ad03a5ebf8bcbafb85ce31b2dd4529  kernel-ranchu-neon" | sha256sum -c -
+          cp kernel-ranchu-neon "$ANDROID_HOME/system-images/android-19/google_apis/armeabi-v7a/kernel-ranchu"
 
       - name: Build app and instrumentation tests
         run: |
@@ -245,7 +274,7 @@ jobs:
             printf '%s\n' \
               'hw.ramSize=2048' \
               'hw.cpu.arch=arm' \
-              'hw.cpu.model=cortex-a8' \
+              'hw.cpu.model=cortex-a9' \
               'hw.cpu.ncore=4' \
               'hw.lcd.width=720' \
               'hw.lcd.height=1280' \
@@ -266,7 +295,7 @@ jobs:
               hardware.write_text(config.read_text())
           updates = {
               "hw.cpu.arch": "arm",
-              "hw.cpu.model": "cortex-a8",
+              "hw.cpu.model": "cortex-a9",
               "hw.cpu.ncore": "4",
               "hw.ramSize": "2048",
               "hw.lcd.width": "720",
@@ -306,16 +335,15 @@ jobs:
             echo "::error::Android emulator binary not found at $EMULATOR_BIN"
             exit 1
           fi
-          # QEMU2's ARM glue hardcodes cortex-a15.  Pass cortex-a8 after
-          # -qemu so it is the final QEMU -cpu argument.  Unlike A7/A15,
-          # A8 does not enable LPAE, which this API 19 kernel disables.
-          # The shipped kernel also disables CONFIG_NEON, so its HWCAP
-          # flags are not a reliable test of QEMU's NEON execution support.
+          # QEMU2's ARM glue hardcodes cortex-a15.  Pass cortex-a9 after
+          # -qemu so it is the final QEMU -cpu argument.  A9 has NEON and
+          # SMP support without enabling LPAE.  The diagnostic kernel above
+          # has CONFIG_NEON enabled; the original API 19 kernel is preserved.
           nohup "$EMULATOR_BIN" -avd lenovo-p70-api19 \
             -no-window -no-audio -no-boot-anim -no-snapshot \
             -accel off -gpu swiftshader_indirect -memory 2048 -partition-size 1024 \
             -verbose -show-kernel \
-            -qemu -cpu cortex-a8 \
+            -qemu -cpu cortex-a9 \
             > emulator.log 2>&1 &
           EMULATOR_PID=$!
           trap 'kill "$EMULATOR_PID" 2>/dev/null || true' EXIT
@@ -344,11 +372,10 @@ jobs:
           fi
 
           adb shell cat /proc/cpuinfo > cpuinfo.txt
-          # This kernel is built with CONFIG_NEON disabled, so do not use
-          # its missing HWCAP flag to reject an otherwise usable CPU.
-          # The native TDLib instrumentation test below executes the library.
-          if ! grep -q 'CPU part[[:space:]]*:[[:space:]]*0xc08' cpuinfo.txt; then
-            echo '::error::The trailing QEMU CPU override did not select cortex-a8'
+          # The diagnostic kernel has NEON enabled.  The native TDLib
+          # instrumentation test below is the execution check.
+          if ! grep -q 'CPU part[[:space:]]*:[[:space:]]*0xc09' cpuinfo.txt; then
+            echo '::error::The trailing QEMU CPU override did not select cortex-a9'
             cat cpuinfo.txt | sed 's/^/::error::/' || true
             exit 1
           fi
@@ -434,7 +461,7 @@ jobs:
           for filename in (
               "instrumentation.log", "logcat.txt", "device-info.txt", "cpuinfo.txt",
               "native-inspect.txt", "emulator.log", "libleveldbjni-system.so",
-              "kernel-ranchu", "avd-config.ini", "hardware-qemu.ini",
+              "kernel-ranchu-api19", "kernel-ranchu-neon", "avd-config.ini", "hardware-qemu.ini",
           ):
               try:
                   with open(filename, "rb") as source:
@@ -471,7 +498,8 @@ jobs:
             cpuinfo.txt
             native-inspect.txt
             libleveldbjni-system.so
-            kernel-ranchu
+            kernel-ranchu-api19
+            kernel-ranchu-neon
             avd-config.ini
             hardware-qemu.ini
             emulator.log
