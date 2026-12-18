@@ -166,8 +166,7 @@ jobs:
           rm -rf "$ANDROID_HOME/emulator"
           if ! "$SDKMANAGER" "emulator;34.1.19" \
             "system-images;android-19;google_apis;armeabi-v7a" 2>&1 | tee sdkmanager-arm.log; then
-            grep -E 'Failed|failed|Error|error|Exception|Could not|not found|Unsupported|license|Warning' sdkmanager-arm.log \
-              | tail -20 | sed 's/^/::error::/' || true
+            sed 's/\r/\n/g' sdkmanager-arm.log | tail -12 | sed 's/^/::error::/' || true
             exit 1
           fi
 
@@ -286,8 +285,7 @@ jobs:
         if: failure()
         run: |
           if [ -f sdkmanager-arm.log ]; then
-            grep -E 'Failed|failed|Error|error|Exception|Could not|not found|Unsupported|license|Warning' sdkmanager-arm.log \
-              | tail -20 | sed 's/^/::error::/' || true
+            sed 's/\r/\n/g' sdkmanager-arm.log | tail -12 | sed 's/^/::error::/' || true
           fi
           if [ -f gradle-android-test.log ]; then
             grep -E '(^e:|FAILURE:|What went wrong|Execution failed|error:|Caused by:|Could not|Unsupported)' gradle-android-test.log \
