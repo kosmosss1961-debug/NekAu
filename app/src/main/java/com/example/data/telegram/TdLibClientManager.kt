@@ -41,6 +41,9 @@ class TdLibClientManager private constructor(
     @Volatile
     private var client: Client? = null
 
+    private val clientLock = Any()
+    private val pendingClientUpdates = mutableListOf<TdApi.Object>()
+
     @Volatile
     private var isInitializing: Boolean = false
 
@@ -145,6 +148,7 @@ class TdLibClientManager private constructor(
     ).orEmpty()
 
     /** Allows the APK to be configured on the device without rebuilding it. */
+    @Synchronized
     fun setApiCredentials(apiId: Int, apiHash: String) {
         if (!TelegramInput.isValidApiId(apiId) || !TelegramInput.isValidApiHash(apiHash)) return
         cancelPhoneRequestTimeout()
@@ -152,11 +156,15 @@ class TdLibClientManager private constructor(
             .putInt("api_id", apiId)
             .putString("api_hash", apiHash.trim())
             .apply()
-        val activeClient = client
-        // Close the old client only after invalidating its callbacks. The
-        // delayed initialize() call is guarded by clientGeneration as well.
-        clientGeneration++
-        client = null
+        val activeClient = synchronized(clientLock) {
+            // Close the old client only after invalidating its callbacks. The
+            // delayed initialize() call is guarded by clientGeneration as well.
+            clientGeneration++
+            pendingClientUpdates.clear()
+            val previousClient = client
+            client = null
+            previousClient
+        }
         _authState.value = TelegramAuthState.Initializing
         activeClient?.send(TdApi.Close()) {}
         scope.launch {
@@ -180,14 +188,24 @@ class TdLibClientManager private constructor(
         }
 
         try {
-            val generation = ++clientGeneration
-            client = Client.create(
-                { obj ->
-                    if (generation == clientGeneration) handleUpdate(obj)
-                },
+            val generation = synchronized(clientLock) { ++clientGeneration }
+            val newClient = Client.create(
+                { obj -> onClientUpdate(generation, obj) },
                 { e -> Log.e(TAG, "TDLib update exception", e) },
                 { e -> Log.e(TAG, "TDLib default exception", e) }
             )
+            synchronized(clientLock) {
+                if (generation == clientGeneration) {
+                    client = newClient
+                    val pending = pendingClientUpdates.toList()
+                    pendingClientUpdates.clear()
+                    pending.forEach { update ->
+                        if (generation == clientGeneration) handleUpdate(update)
+                    }
+                } else {
+                    newClient.send(TdApi.Close()) {}
+                }
+            }
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to create TDLib client", t)
             _authState.value = TelegramAuthState.Error(t.message ?: "Ошибка инициализации TDLib")
@@ -212,6 +230,21 @@ class TdLibClientManager private constructor(
 
     private fun requestChatListRefresh() {
         chatRefreshSignals.trySend(Unit)
+    }
+
+    private fun onClientUpdate(generation: Int, obj: TdApi.Object) {
+        synchronized(clientLock) {
+            if (generation != clientGeneration) return
+            val activeClient = client
+            if (activeClient == null) {
+                // Client.create starts its receiver thread before returning
+                // the Client object. Buffer early updates until initialization
+                // has published the client and can answer SetTdlibParameters.
+                pendingClientUpdates.add(obj)
+            } else {
+                handleUpdate(obj)
+            }
+        }
     }
 
     private fun handleUpdate(obj: TdApi.Object) {
@@ -439,15 +472,26 @@ class TdLibClientManager private constructor(
             }
             TdApi.AuthorizationStateWaitCode.CONSTRUCTOR -> {
                 val info = (state as TdApi.AuthorizationStateWaitCode).codeInfo
-                lastCodeLength = when (val type = info.type) {
-                    is TdApi.AuthenticationCodeTypeTelegramMessage -> type.length
-                    is TdApi.AuthenticationCodeTypeSms -> type.length
-                    else -> 5
+                val (length, hint) = when (val type = info.type) {
+                    is TdApi.AuthenticationCodeTypeTelegramMessage ->
+                        type.length to "Код из Telegram: ${type.length} цифр"
+                    is TdApi.AuthenticationCodeTypeSms ->
+                        type.length to "SMS-код: ${type.length} цифр"
+                    is TdApi.AuthenticationCodeTypeSmsWord ->
+                        0 to "Введите код-слово из SMS${type.firstLetter.orEmpty().takeIf { it.isNotBlank() }?.let { " (начинается с $it)" }.orEmpty()}"
+                    is TdApi.AuthenticationCodeTypeSmsPhrase ->
+                        0 to "Введите код-фразу из SMS${type.firstWord.orEmpty().takeIf { it.isNotBlank() }?.let { " (начинается с $it)" }.orEmpty()}"
+                    is TdApi.AuthenticationCodeTypeCall ->
+                        type.length to "Цифровой код из телефонного звонка"
+                    is TdApi.AuthenticationCodeTypeMissedCall ->
+                        type.length to "Введите последние ${type.length} цифр из пропущенного вызова"
+                    else -> 0 to "Введите код подтверждения"
                 }
+                lastCodeLength = length
                 _authState.value = TelegramAuthState.WaitCode(
                     phoneNumber = info.phoneNumber.ifBlank { lastSubmittedPhone },
                     codeLength = lastCodeLength,
-                    codeHint = "Введите код из Telegram или SMS"
+                    codeHint = hint
                 )
             }
             TdApi.AuthorizationStateWaitPassword.CONSTRUCTOR -> {
@@ -459,8 +503,11 @@ class TdLibClientManager private constructor(
                 onAuthorized()
             }
             TdApi.AuthorizationStateClosed.CONSTRUCTOR -> {
-                clientGeneration++
-                client = null
+                synchronized(clientLock) {
+                    clientGeneration++
+                    pendingClientUpdates.clear()
+                    client = null
+                }
                 rawChats.clear()
                 usersCache.clear()
                 _currentUser.value = null

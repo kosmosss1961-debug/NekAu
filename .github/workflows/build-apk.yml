@@ -54,17 +54,6 @@ jobs:
               | sed 's/^/::error ::/' || true
           fi
 
-      - name: Upload build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nekoayu-build-log
-          path: |
-            gradle-build.log
-            gradle-test.log
-            gradle-lint.log
-          if-no-files-found: warn
-
       - name: Upload APK
         if: success()
         uses: actions/upload-artifact@v4
@@ -165,6 +154,17 @@ jobs:
           path: |
             gradle-lint.log
             app/build/reports/lint/
+          if-no-files-found: warn
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nekoayu-build-log
+          path: |
+            gradle-build.log
+            gradle-test.log
+            gradle-lint.log
           if-no-files-found: warn
   emulator:
     runs-on: ubuntu-latest
