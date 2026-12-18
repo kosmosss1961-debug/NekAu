@@ -569,10 +569,10 @@ jobs:
       - name: Download artifacts from successful CI run
         run: |
           set -euo pipefail
-          mkdir -p artifacts
-          gh run download "$SOURCE_RUN_ID" --name nekoayu-android-4.4.4 --dir artifacts
-          gh run download "$SOURCE_RUN_ID" --name nekoayu-build-log --dir artifacts
-          gh run download "$SOURCE_RUN_ID" --name lenovo-p70-emulator-report --dir artifacts
+          mkdir -p artifacts/apk artifacts/build-log artifacts/emulator
+          gh run download "$SOURCE_RUN_ID" --name nekoayu-android-4.4.4 --dir artifacts/apk
+          gh run download "$SOURCE_RUN_ID" --name nekoayu-build-log --dir artifacts/build-log
+          gh run download "$SOURCE_RUN_ID" --name lenovo-p70-emulator-report --dir artifacts/emulator
 
       - name: Prepare release files
         run: |
@@ -587,28 +587,25 @@ jobs:
           output = Path("release-assets")
           output.mkdir(exist_ok=True)
 
-          # gh run download leaves ZIP files. Extract them so the APK and
-          # build log can be attached under useful, individual names.
-          for archive_path in artifacts.glob("*.zip"):
-              destination = artifacts / archive_path.stem
-              destination.mkdir(exist_ok=True)
-              with zipfile.ZipFile(archive_path) as archive:
-                  archive.extractall(destination)
-
-          apk = next(artifacts.rglob("*.apk"), None)
+          # gh run download extracts a single named artifact directly into
+          # its destination directory.
+          apk = next((artifacts / "apk").rglob("*.apk"), None)
           if apk is None:
               raise SystemExit("APK was not found in the CI artifacts")
           shutil.copyfile(apk, output / "NekoAyu-android-4.4.4-debug.apk")
 
-          build_log = next(artifacts.rglob("gradle-build.log"), None)
+          build_log = next((artifacts / "build-log").rglob("gradle-build.log"), None)
           if build_log is None:
               raise SystemExit("gradle-build.log was not found in the CI artifacts")
           shutil.copyfile(build_log, output / "gradle-build.log")
 
-          report = artifacts / "lenovo-p70-emulator-report.zip"
-          if not report.exists():
-              raise SystemExit("Emulator report ZIP was not downloaded")
-          shutil.copyfile(report, output / report.name)
+          report_dir = artifacts / "emulator"
+          if not report_dir.is_dir():
+              raise SystemExit("Emulator report was not downloaded")
+          with zipfile.ZipFile(output / "lenovo-p70-emulator-report.zip", "w", zipfile.ZIP_DEFLATED) as report_zip:
+              for path in sorted(report_dir.rglob("*")):
+                  if path.is_file():
+                      report_zip.write(path, path.relative_to(report_dir))
 
           tag = os.environ["RELEASE_TAG"]
           sha = os.environ["SOURCE_SHA"]
