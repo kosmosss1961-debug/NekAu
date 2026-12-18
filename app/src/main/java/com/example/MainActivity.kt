@@ -57,6 +57,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -243,7 +244,7 @@ class MainActivity : Activity() {
                     box.addView(ImageView(this).apply {
                         setImageBitmap(bitmap)
                         layoutParams = LinearLayout.LayoutParams(dp(260), dp(260))
-                        gravity = Gravity.CENTER_HORIZONTAL
+                        scaleType = ImageView.ScaleType.CENTER_INSIDE
                     })
                 }
                 box.addView(themedText(state.link, 13f))

@@ -54,7 +54,7 @@ fun inputField(
 ): EditText = EditText(context).apply {
     this.hint = hint
     this.inputType = inputType
-    isSingleLine = singleLine
+    setSingleLine(singleLine)
     if (text.toString() != initial) {
         setText(initial)
         setSelection(initial.length)
