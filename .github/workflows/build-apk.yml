@@ -168,10 +168,16 @@ jobs:
 
       - name: Create Lenovo P70-like AVD
         run: |
-          echo "no" | avdmanager create avd --force \
+          set -o pipefail
+          AVDMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          if [ ! -x "$AVDMANAGER" ]; then AVDMANAGER=$(command -v avdmanager); fi
+          if ! echo "no" | "$AVDMANAGER" create avd --force \
             --name lenovo-p70-api19 \
             --package "system-images;android-19;default;armeabi-v7a" \
-            --device "Nexus 5"
+            --device "pixel" 2>&1 | tee avdmanager.log; then
+            tail -40 avdmanager.log | sed 's/^/::error::/' || true
+            exit 1
+          fi
           cat >> "$HOME/.android/avd/lenovo-p70-api19.avd/config.ini" <<'EOF'
           hw.ramSize=2048
           hw.cpu.ncore=2
@@ -260,6 +266,7 @@ jobs:
           path: |
             instrumentation.log
             gradle-android-test.log
+            avdmanager.log
             logcat.txt
             emulator.log
             nekoayu-window.xml
