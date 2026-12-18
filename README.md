@@ -24,4 +24,4 @@
 
 GitHub Actions workflow `.github/workflows/build-apk.yml` устанавливает JDK 17 и Android SDK 35, создаёт debug keystore, собирает APK и загружает его как артефакт `nekoayu-android-4.4.4`.
 
-Готовый локальный файл для этой сборки: `dist/NekoAyu-android-4.4.4-debug.apk` (debug-podpis, не release).
+Готовый локальный файл для этой сборки: `dist/NekoAyu-android-4.4.4-debug.apk` (debug-подпись, не release).

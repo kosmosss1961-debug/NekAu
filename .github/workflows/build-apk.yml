@@ -123,4 +123,14 @@ jobs:
 
       - name: Run unit tests
         if: success()
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:testDebugUnitTest --stacktrace 2>&1 | tee gradle-test.log
+
+      - name: Annotate test errors
+        if: failure()
+        run: |
+          if [ -f gradle-test.log ]; then
+            grep -E '(^e:|FAILED|Failed|Exception|Error|Robolectric|Could not|Unsupported)' gradle-test.log \
+              | sed 's/^/::error ::/' || true
+          fi
