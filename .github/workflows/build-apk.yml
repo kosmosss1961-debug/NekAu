@@ -205,26 +205,32 @@ jobs:
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           nohup emulator -avd lenovo-p70-api19 \
             -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
-            -gpu swiftshader_indirect -memory 2048 -partition-size 1024 \
+            -accel off -gpu swiftshader_indirect -memory 2048 -partition-size 1024 \
             > emulator.log 2>&1 &
           EMULATOR_PID=$!
           trap 'kill "$EMULATOR_PID" 2>/dev/null || true' EXIT
 
-          adb wait-for-device
+          fail_with_log() {
+            echo '::error::Emulator boot or device connection failed'
+            if [ -f emulator.log ]; then
+              tail -80 emulator.log | sed 's/^/::error::/' || true
+            fi
+            adb devices -l || true
+            exit 1
+          }
+          timeout 30s adb wait-for-device || fail_with_log
           BOOT=""
-          for attempt in $(seq 1 120); do
-            BOOT=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+          for attempt in $(seq 1 180); do
+            BOOT=$(timeout 10s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
             if [ "$BOOT" = "1" ]; then break; fi
             if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
-              cat emulator.log
-              exit 1
+              fail_with_log
             fi
             sleep 5
           done
           if [ "$BOOT" != "1" ]; then
-            echo "Emulator did not boot within 10 minutes"
-            tail -100 emulator.log
-            exit 1
+            echo '::error::Emulator did not boot within 15 minutes'
+            fail_with_log
           fi
 
           adb shell input keyevent 82 || true
@@ -232,11 +238,11 @@ jobs:
           TEST_APK=$(find app/build/outputs/apk/androidTest -name '*.apk' | head -1)
           test -n "$APK"
           test -n "$TEST_APK"
-          apksigner sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android "$TEST_APK"
-          adb install -r "$APK"
-          adb install -r "$TEST_APK"
-          adb shell am force-stop com.aistudio.nekoayu.kxmptz
-          adb shell am instrument -w -r \
+          timeout 60s apksigner sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android "$TEST_APK"
+          timeout 120s adb install -r "$APK"
+          timeout 120s adb install -r "$TEST_APK"
+          timeout 30s adb shell am force-stop com.aistudio.nekoayu.kxmptz
+          timeout 240s adb shell am instrument -w -r \
             com.aistudio.nekoayu.kxmptz.test/androidx.test.runner.AndroidJUnitRunner \
             | tee instrumentation.log
           grep -q 'INSTRUMENTATION_CODE: -1' instrumentation.log
