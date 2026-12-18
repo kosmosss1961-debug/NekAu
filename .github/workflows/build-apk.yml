@@ -203,7 +203,13 @@ jobs:
           set -euo pipefail
           export ANDROID_USER_HOME="$HOME/.android"
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-          nohup emulator -avd lenovo-p70-api19 \
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/35.0.0:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          EMULATOR_BIN="$ANDROID_HOME/emulator/emulator"
+          if [ ! -x "$EMULATOR_BIN" ]; then
+            echo "::error::Android emulator binary not found at $EMULATOR_BIN"
+            exit 1
+          fi
+          nohup "$EMULATOR_BIN" -avd lenovo-p70-api19 \
             -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
             -accel off -gpu swiftshader_indirect -memory 2048 -partition-size 1024 \
             > emulator.log 2>&1 &
