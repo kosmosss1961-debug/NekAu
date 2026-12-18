@@ -152,11 +152,19 @@ jobs:
       - name: Set up Android SDK and API 19 ARM image
         uses: android-actions/setup-android@v4
         with:
-          # Emulator 37 no longer supports 32-bit ARM guests. Keep the
-          # official 34.1.19 binary and the API 19 Google APIs ARM image,
-          # which includes the ranchu kernel and ramdisk.
-          packages: "platform-tools emulator;34.1.19 platforms;android-35 build-tools;35.0.0 system-images;android-19;google_apis;armeabi-v7a"
+          packages: "platform-tools emulator platforms;android-35 build-tools;35.0.0 system-images;android-19;default;armeabi-v7a"
           log-accepted-android-sdk-licenses: false
+
+      - name: Install ARM-compatible emulator and API 19 image
+        run: |
+          set -o pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          rm -rf "$ANDROID_HOME/emulator"
+          if ! "$SDKMANAGER" "emulator;34.1.19" \
+            "system-images;android-19;google_apis;armeabi-v7a" 2>&1 | tee sdkmanager-arm.log; then
+            tail -60 sdkmanager-arm.log | sed 's/^/::error::/' || true
+            exit 1
+          fi
 
       - name: Build app and instrumentation tests
         run: |
@@ -272,6 +280,9 @@ jobs:
       - name: Annotate emulator failures
         if: failure()
         run: |
+          if [ -f sdkmanager-arm.log ]; then
+            tail -40 sdkmanager-arm.log | sed 's/^/::error::/' || true
+          fi
           if [ -f gradle-android-test.log ]; then
             grep -E '(^e:|FAILURE:|What went wrong|Execution failed|error:|Caused by:|Could not|Unsupported)' gradle-android-test.log \
               | head -20 | sed 's/^/::error::/' || true
@@ -294,6 +305,7 @@ jobs:
           path: |
             instrumentation.log
             gradle-android-test.log
+            sdkmanager-arm.log
             avdmanager.log
             logcat.txt
             emulator.log
