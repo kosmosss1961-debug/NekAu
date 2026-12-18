@@ -169,23 +169,31 @@ jobs:
       - name: Create Lenovo P70-like AVD
         run: |
           set -o pipefail
-          AVDMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
-          if [ ! -x "$AVDMANAGER" ]; then AVDMANAGER=$(command -v avdmanager); fi
-          if ! echo "no" | "$AVDMANAGER" create avd --force \
-            --name lenovo-p70-api19 \
-            --package "system-images;android-19;default;armeabi-v7a" \
-            --device "pixel" 2>&1 | tee avdmanager.log; then
-            tail -40 avdmanager.log | sed 's/^/::error::/' || true
+          if ! (
+            set -e
+            AVDMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+            if [ ! -x "$AVDMANAGER" ]; then AVDMANAGER=$(command -v avdmanager || true); fi
+            if [ -z "$AVDMANAGER" ]; then
+              echo "avdmanager not found; ANDROID_HOME=$ANDROID_HOME"
+              exit 1
+            fi
+            echo "Using AVD manager: $AVDMANAGER"
+            echo "no" | "$AVDMANAGER" create avd --force \
+              --name lenovo-p70-api19 \
+              --package "system-images;android-19;default;armeabi-v7a" \
+              --device "pixel"
+            printf '%s\n' \
+              'hw.ramSize=2048' \
+              'hw.cpu.ncore=2' \
+              'hw.lcd.width=720' \
+              'hw.lcd.height=1280' \
+              'hw.lcd.density=320' \
+              'hw.screen.size=5.0' \
+              >> "$HOME/.android/avd/lenovo-p70-api19.avd/config.ini"
+          ) 2>&1 | tee avdmanager.log; then
+            tail -60 avdmanager.log | sed 's/^/::error::/' || true
             exit 1
           fi
-          cat >> "$HOME/.android/avd/lenovo-p70-api19.avd/config.ini" <<'EOF'
-          hw.ramSize=2048
-          hw.cpu.ncore=2
-          hw.lcd.width=720
-          hw.lcd.height=1280
-          hw.lcd.density=320
-          hw.screen.size=5.0
-          EOF
 
       - name: Boot emulator and run smoke tests
         run: |
