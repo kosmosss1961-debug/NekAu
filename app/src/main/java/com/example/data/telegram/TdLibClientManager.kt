@@ -458,15 +458,38 @@ class TdLibClientManager private constructor(
     }
 
     fun submitPhoneNumber(phone: String) {
-        val clean = phone.trim()
-        if (clean.isEmpty()) return
+        // TDLib expects an international number. Keep the user's formatting
+        // out of the request while preserving the country code and digits.
+        val clean = phone.trim().replace(Regex("[\\s()\\-]+"), "")
+        if (clean.isEmpty()) {
+            _authState.value = TelegramAuthState.WaitPhoneNumber(
+                errorMessage = "Введите номер телефона в международном формате."
+            )
+            return
+        }
+        if (!clean.startsWith("+") || clean.length < 3 || clean.drop(1).any { !it.isDigit() }) {
+            _authState.value = TelegramAuthState.WaitPhoneNumber(
+                errorMessage = "Начните номер с плюса и кода страны, например +7999123456789."
+            )
+            return
+        }
+
+        val activeClient = client
+        if (activeClient == null) {
+            _authState.value = TelegramAuthState.WaitPhoneNumber(
+                errorMessage = "TDLib ещё не подключён. Дождитесь соединения с Telegram и попробуйте снова."
+            )
+            initialize()
+            return
+        }
+
         lastSubmittedPhone = clean
         val settings = TdApi.PhoneNumberAuthenticationSettings().apply {
             allowFlashCall = false
             allowMissedCall = false
             isCurrentPhoneNumber = false
         }
-        client?.send(TdApi.SetAuthenticationPhoneNumber(clean, settings)) { res ->
+        activeClient.send(TdApi.SetAuthenticationPhoneNumber(clean, settings)) { res ->
             if (res is TdApi.Error) {
                 _authState.value = TelegramAuthState.WaitPhoneNumber(errorMessage = res.message)
             }

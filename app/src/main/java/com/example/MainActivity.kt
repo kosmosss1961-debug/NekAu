@@ -282,11 +282,14 @@ class MainActivity : Activity() {
                 })
             }
             else -> {
-                box.addView(themedInput("Номер телефона, например +7 999 123-45-67", phoneInput, InputTypes.PHONE) {
+                val phoneField = themedInput("Номер телефона, например +7 999 123-45-67", phoneInput, InputTypes.PHONE) {
                     phoneInput = it
-                })
+                }
+                box.addView(phoneField)
                 box.addView(themedButton("Получить код", primary = true) {
-                    viewModel.submitPhone(phoneInput)
+                    val number = phoneField.text.toString()
+                    phoneInput = number
+                    viewModel.submitPhone(number)
                 })
                 box.addView(themedButton("Войти по QR-коду") {
                     viewModel.requestQrLogin()
