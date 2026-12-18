@@ -1,7 +1,5 @@
 package com.example.data.telegram
 
-import androidx.compose.runtime.Immutable
-
 sealed interface TelegramAuthState {
     data object Initializing : TelegramAuthState
     data object MissingApiCredentials : TelegramAuthState
@@ -36,7 +34,6 @@ enum class FolderCategory(val id: Int, val title: String) {
     UNREAD(-6, "Непрочитанные")
 }
 
-@Immutable
 data class TelegramUserProfile(
     val id: Long = 0L,
     val firstName: String = "",
@@ -51,7 +48,6 @@ data class TelegramUserProfile(
         get() = listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Пользователь" }
 }
 
-@Immutable
 data class ChatFolderTab(
     val id: Int,
     val title: String,
@@ -59,7 +55,6 @@ data class ChatFolderTab(
     val isCustomTdFolder: Boolean = false
 )
 
-@Immutable
 data class ChatSummary(
     val id: Long,
     val title: String,
@@ -79,7 +74,6 @@ data class ChatSummary(
     val hasDeletedArchive: Boolean = false
 )
 
-@Immutable
 data class StorySummary(
     val chatId: Long,
     val title: String,
@@ -92,21 +86,18 @@ data class StorySummary(
     val dateSec: Int = 0
 )
 
-@Immutable
 data class MessageReactionSummary(
     val emoji: String,
     val count: Int,
     val isChosen: Boolean
 )
 
-@Immutable
 data class MessageEditSnapshot(
     val id: Long,
     val previousText: String,
     val editedAtMillis: Long
 )
 
-@Immutable
 data class TextSpanRange(
     val start: Int,
     val end: Int,
@@ -121,7 +112,6 @@ enum class SpanKind {
     URL
 }
 
-@Immutable
 data class ChatMessage(
     val id: Long,
     val chatId: Long,
@@ -155,7 +145,6 @@ enum class ProxyKind(val label: String) {
     HTTP("HTTP")
 }
 
-@Immutable
 data class ProxyItem(
     val id: Int,
     val server: String,

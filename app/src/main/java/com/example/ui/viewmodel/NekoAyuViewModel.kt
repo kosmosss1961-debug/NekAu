@@ -3,8 +3,10 @@ package com.example.ui.viewmodel
 import android.app.Application
 import android.content.Context
 import android.net.Uri
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import com.example.data.local.AyuArchiveRepository
 import com.example.data.local.NekoAyuDatabase
 import com.example.data.local.SavedMessageEntity
@@ -40,7 +42,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-class NekoAyuViewModel(application: Application) : AndroidViewModel(application) {
+class NekoAyuViewModel(application: Application) {
+
+    // A plain scope keeps the API-19 port independent of AndroidX Lifecycle.
+    // MainActivity owns this object and calls clear() when it is finishing.
+    private val viewModelScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val appContext = application.applicationContext
 
     private val settingsRepository = SettingsRepository(application)
     private val database = NekoAyuDatabase.getInstance(application)
@@ -326,7 +333,7 @@ class NekoAyuViewModel(application: Application) : AndroidViewModel(application)
             val profile = vpnProfiles.value.firstOrNull { it.id == profileId } ?: return@launch
             val state = vpnStatus.value.state
             if (state == VpnConnectionState.CONNECTED || state == VpnConnectionState.CONNECTING) {
-                NekoVpnService.startVpn(getApplication(), profile)
+                NekoVpnService.startVpn(appContext, profile)
             }
         }
     }
@@ -338,7 +345,7 @@ class NekoAyuViewModel(application: Application) : AndroidViewModel(application)
             if (target != null && target.name == activeName &&
                 (vpnStatus.value.state == VpnConnectionState.CONNECTED || vpnStatus.value.state == VpnConnectionState.CONNECTING)
             ) {
-                NekoVpnService.stopVpn(getApplication())
+                NekoVpnService.stopVpn(appContext)
             }
             vpnRepository.removeProfile(profileId)
         }
@@ -397,5 +404,9 @@ class NekoAyuViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearDeletedArchive() = viewModelScope.launch {
         ayuArchiveRepository.clearDeletedArchive()
+    }
+
+    fun clear() {
+        viewModelScope.cancel()
     }
 }

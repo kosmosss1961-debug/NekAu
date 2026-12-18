@@ -1,7 +1,5 @@
 package com.example.data.preferences
 
-import androidx.compose.runtime.Immutable
-
 enum class ThemeMode(val labelRu: String) {
     SYSTEM("Системная"),
     DAY("Дневная"),
@@ -90,7 +88,6 @@ enum class NekoThemePreset(
     )
 }
 
-@Immutable
 data class NekoAyuSettings(
     // Design & Theme (Nekogram)
     val themeMode: ThemeMode = ThemeMode.NIGHT,

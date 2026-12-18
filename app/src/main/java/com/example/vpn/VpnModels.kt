@@ -1,6 +1,5 @@
 package com.example.vpn
 
-import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -16,7 +15,6 @@ enum class VpnProtocol(val badge: String) {
     CUSTOM_JSON("JSON")
 }
 
-@Immutable
 @Serializable
 data class VpnProfile(
     val id: String,
@@ -36,7 +34,6 @@ enum class VpnConnectionState(val labelRu: String) {
     ERROR("Ошибка VPN")
 }
 
-@Immutable
 data class VpnStatusSnapshot(
     val state: VpnConnectionState = VpnConnectionState.DISCONNECTED,
     val activeProfileName: String? = null,
