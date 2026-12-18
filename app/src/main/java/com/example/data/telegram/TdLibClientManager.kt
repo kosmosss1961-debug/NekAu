@@ -13,12 +13,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
@@ -41,6 +43,18 @@ class TdLibClientManager private constructor(
 
     @Volatile
     private var isInitializing: Boolean = false
+
+    // Invalidates callbacks from a client that is being replaced. In
+    // particular, an old AuthorizationStateClosed update must not close the
+    // newly initialized client.
+    @Volatile
+    private var clientGeneration: Int = 0
+
+    @Volatile
+    private var phoneRequestTimeout: Job? = null
+
+    @Volatile
+    private var phoneRequestId: Long = 0L
 
     @Volatile
     private var currentSettings: NekoAyuSettings = NekoAyuSettings()
@@ -101,7 +115,7 @@ class TdLibClientManager private constructor(
     init {
         computeScope.launch {
             for (signal in chatRefreshSignals) {
-                delay(85L)
+                delay(if (currentSettings.performanceLiteMode) 250L else 85L)
                 while (chatRefreshSignals.tryReceive().isSuccess) {
                     // Drain coalesced signals
                 }
@@ -116,9 +130,8 @@ class TdLibClientManager private constructor(
     }
 
     fun hasValidApiCredentials(): Boolean {
-        val apiId = parsedApiId()
-        val apiHash = configuredApiHash().trim()
-        return apiId > 0 && apiHash.isNotEmpty() && apiHash != "YOUR_TELEGRAM_API_HASH"
+        return TelegramInput.isValidApiId(parsedApiId()) &&
+            TelegramInput.isValidApiHash(configuredApiHash())
     }
 
     private fun parsedApiId(): Int = credentialsPrefs.getInt(
@@ -133,12 +146,16 @@ class TdLibClientManager private constructor(
 
     /** Allows the APK to be configured on the device without rebuilding it. */
     fun setApiCredentials(apiId: Int, apiHash: String) {
-        if (apiId <= 0 || apiHash.trim().isEmpty()) return
+        if (!TelegramInput.isValidApiId(apiId) || !TelegramInput.isValidApiHash(apiHash)) return
+        cancelPhoneRequestTimeout()
         credentialsPrefs.edit()
             .putInt("api_id", apiId)
             .putString("api_hash", apiHash.trim())
             .apply()
         val activeClient = client
+        // Close the old client only after invalidating its callbacks. The
+        // delayed initialize() call is guarded by clientGeneration as well.
+        clientGeneration++
         client = null
         _authState.value = TelegramAuthState.Initializing
         activeClient?.send(TdApi.Close()) {}
@@ -163,8 +180,11 @@ class TdLibClientManager private constructor(
         }
 
         try {
+            val generation = ++clientGeneration
             client = Client.create(
-                { obj -> handleUpdate(obj) },
+                { obj ->
+                    if (generation == clientGeneration) handleUpdate(obj)
+                },
                 { e -> Log.e(TAG, "TDLib update exception", e) },
                 { e -> Log.e(TAG, "TDLib default exception", e) }
             )
@@ -235,7 +255,7 @@ class TdLibClientManager private constructor(
             TdApi.UpdateNewChat.CONSTRUCTOR -> {
                 val chat = (obj as TdApi.UpdateNewChat).chat
                 rawChats[chat.id] = chat
-                if (rawChats.size <= 80) {
+                if (rawChats.size <= if (currentSettings.performanceLiteMode) 30 else 80) {
                     ensureChatPhotoDownloaded(chat)
                 }
                 requestChatListRefresh()
@@ -357,7 +377,30 @@ class TdLibClientManager private constructor(
         }
     }
 
+    @Synchronized
+    private fun cancelPhoneRequestTimeout() {
+        phoneRequestId++
+        phoneRequestTimeout?.cancel()
+        phoneRequestTimeout = null
+    }
+
+    @Synchronized
+    private fun schedulePhoneRequestTimeout(requestId: Long, phone: String) {
+        phoneRequestTimeout = scope.launch {
+            delay(30_000L)
+            if (requestId == phoneRequestId && _authState.value is TelegramAuthState.WaitPhoneNumber) {
+                _authState.value = TelegramAuthState.WaitPhoneNumber(
+                    errorMessage = "Telegram не ответил на запрос кода для $phone. " +
+                        "Проверьте соединение, прокси и попробуйте ещё раз."
+                )
+            }
+        }
+    }
+
     private fun onAuthorizationStateChanged(state: TdApi.AuthorizationState) {
+        if (state.constructor != TdApi.AuthorizationStateWaitPhoneNumber.CONSTRUCTOR) {
+            cancelPhoneRequestTimeout()
+        }
         when (state.constructor) {
             TdApi.AuthorizationStateWaitTdlibParameters.CONSTRUCTOR -> {
                 val dbDir = File(context.filesDir, "tdlib_db").apply { mkdirs() }
@@ -380,12 +423,15 @@ class TdLibClientManager private constructor(
                 }
                 client?.send(params) { res ->
                     if (res is TdApi.Error) {
-                        _authState.value = TelegramAuthState.Error(res.message)
+                        _authState.value = TelegramAuthState.Error(
+                            TelegramInput.errorMessage(res.code, res.message)
+                        )
                     }
                 }
             }
             TdApi.AuthorizationStateWaitPhoneNumber.CONSTRUCTOR -> {
-                _authState.value = TelegramAuthState.WaitPhoneNumber()
+                val previousError = (_authState.value as? TelegramAuthState.WaitPhoneNumber)?.errorMessage
+                _authState.value = TelegramAuthState.WaitPhoneNumber(errorMessage = previousError)
             }
             TdApi.AuthorizationStateWaitOtherDeviceConfirmation.CONSTRUCTOR -> {
                 val link = (state as TdApi.AuthorizationStateWaitOtherDeviceConfirmation).link
@@ -399,8 +445,9 @@ class TdLibClientManager private constructor(
                     else -> 5
                 }
                 _authState.value = TelegramAuthState.WaitCode(
-                    phoneNumber = lastSubmittedPhone.ifBlank { info.phoneNumber },
-                    codeLength = lastCodeLength
+                    phoneNumber = info.phoneNumber.ifBlank { lastSubmittedPhone },
+                    codeLength = lastCodeLength,
+                    codeHint = "Введите код из Telegram или SMS"
                 )
             }
             TdApi.AuthorizationStateWaitPassword.CONSTRUCTOR -> {
@@ -412,8 +459,11 @@ class TdLibClientManager private constructor(
                 onAuthorized()
             }
             TdApi.AuthorizationStateClosed.CONSTRUCTOR -> {
+                clientGeneration++
                 client = null
                 rawChats.clear()
+                usersCache.clear()
+                _currentUser.value = null
                 _chats.value = emptyList()
                 _liveMessagesByChat.value = emptyMap()
                 scope.launch {
@@ -458,18 +508,17 @@ class TdLibClientManager private constructor(
     }
 
     fun submitPhoneNumber(phone: String) {
+        cancelPhoneRequestTimeout()
         // TDLib expects an international number. Keep the user's formatting
         // out of the request while preserving the country code and digits.
-        val clean = phone.trim().replace(Regex("[\\s()\\-]+"), "")
-        if (clean.isEmpty()) {
+        val clean = TelegramInput.normalizePhoneNumber(phone)
+        if (clean == null) {
             _authState.value = TelegramAuthState.WaitPhoneNumber(
-                errorMessage = "Введите номер телефона в международном формате."
-            )
-            return
-        }
-        if (!clean.startsWith("+") || clean.length < 3 || clean.drop(1).any { !it.isDigit() }) {
-            _authState.value = TelegramAuthState.WaitPhoneNumber(
-                errorMessage = "Начните номер с плюса и кода страны, например +7999123456789."
+                errorMessage = if (phone.isBlank()) {
+                    "Введите номер телефона в международном формате."
+                } else {
+                    "Начните номер с плюса и кода страны, например +7999123456789."
+                }
             )
             return
         }
@@ -484,56 +533,140 @@ class TdLibClientManager private constructor(
         }
 
         lastSubmittedPhone = clean
+        val requestId = phoneRequestId
+        _authState.value = TelegramAuthState.WaitPhoneNumber(
+            statusMessage = "Отправляем запрос кода в Telegram..."
+        )
+        schedulePhoneRequestTimeout(requestId, clean)
         val settings = TdApi.PhoneNumberAuthenticationSettings().apply {
             allowFlashCall = false
             allowMissedCall = false
             isCurrentPhoneNumber = false
         }
         activeClient.send(TdApi.SetAuthenticationPhoneNumber(clean, settings)) { res ->
-            if (res is TdApi.Error) {
-                _authState.value = TelegramAuthState.WaitPhoneNumber(errorMessage = res.message)
+            if (requestId != phoneRequestId) return@send
+            when (res) {
+                is TdApi.Error -> {
+                    cancelPhoneRequestTimeout()
+                    _authState.value = TelegramAuthState.WaitPhoneNumber(
+                        errorMessage = TelegramInput.errorMessage(res.code, res.message)
+                    )
+                }
+                is TdApi.Ok -> {
+                    val current = _authState.value as? TelegramAuthState.WaitPhoneNumber
+                    if (current != null) {
+                        _authState.value = current.copy(
+                            statusMessage = "Запрос отправлен. Ожидаем код из Telegram или SMS."
+                        )
+                    }
+                }
+                else -> {
+                    cancelPhoneRequestTimeout()
+                    _authState.value = TelegramAuthState.WaitPhoneNumber(
+                        errorMessage = "Telegram вернул неожиданный ответ. Попробуйте ещё раз."
+                    )
+                }
             }
         }
     }
 
     fun requestQrCodeLogin() {
-        client?.send(TdApi.RequestQrCodeAuthentication(LongArray(0))) { res ->
+        cancelPhoneRequestTimeout()
+        val activeClient = client
+        if (activeClient == null) {
+            _authState.value = TelegramAuthState.WaitPhoneNumber(
+                errorMessage = "TDLib ещё не подключён. Попробуйте войти по номеру позже."
+            )
+            return
+        }
+        activeClient.send(TdApi.RequestQrCodeAuthentication(LongArray(0))) { res ->
             if (res is TdApi.Error) {
-                _authState.value = TelegramAuthState.WaitPhoneNumber(errorMessage = res.message)
+                val message = TelegramInput.errorMessage(res.code, res.message)
+                val current = _authState.value
+                _authState.value = if (current is TelegramAuthState.WaitQrCode) {
+                    current.copy(errorMessage = message)
+                } else {
+                    TelegramAuthState.WaitPhoneNumber(errorMessage = message)
+                }
             }
         }
     }
 
     fun returnToPhoneLogin() {
-        client?.send(TdApi.LogOut()) {}
+        val activeClient = client
+        if (activeClient == null) {
+            _authState.value = TelegramAuthState.WaitPhoneNumber(
+                errorMessage = "TDLib ещё не подключён. Попробуйте позже."
+            )
+            return
+        }
+        activeClient.send(TdApi.LogOut()) { res ->
+            if (res is TdApi.Error) {
+                _authState.value = TelegramAuthState.WaitPhoneNumber(
+                    errorMessage = TelegramInput.errorMessage(res.code, res.message)
+                )
+            }
+        }
     }
 
     fun submitAuthCode(code: String) {
-        client?.send(TdApi.CheckAuthenticationCode(code.trim())) { res ->
-            if (res is TdApi.Error) {
-                _authState.value = TelegramAuthState.WaitCode(
-                    phoneNumber = lastSubmittedPhone,
-                    codeLength = lastCodeLength,
-                    errorMessage = res.message
+        val clean = code.trim()
+        val current = _authState.value as? TelegramAuthState.WaitCode
+        if (clean.isEmpty()) {
+            if (current != null) {
+                _authState.value = current.copy(errorMessage = "Введите код подтверждения.")
+            }
+            return
+        }
+        val activeClient = client
+        if (activeClient == null) {
+            if (current != null) {
+                _authState.value = current.copy(
+                    errorMessage = "TDLib ещё не подключён. Дождитесь соединения и попробуйте снова."
+                )
+            }
+            return
+        }
+        activeClient.send(TdApi.CheckAuthenticationCode(clean)) { res ->
+            if (res is TdApi.Error && _authState.value is TelegramAuthState.WaitCode) {
+                val state = _authState.value as TelegramAuthState.WaitCode
+                _authState.value = state.copy(
+                    errorMessage = TelegramInput.errorMessage(res.code, res.message)
                 )
             }
         }
     }
 
     fun submitPassword(password: String) {
-        client?.send(TdApi.CheckAuthenticationPassword(password)) { res ->
-            if (res is TdApi.Error) {
-                val hint = (_authState.value as? TelegramAuthState.WaitPassword)?.passwordHint.orEmpty()
-                _authState.value = TelegramAuthState.WaitPassword(
-                    passwordHint = hint,
-                    errorMessage = res.message
+        val current = _authState.value as? TelegramAuthState.WaitPassword
+        if (password.isEmpty()) {
+            if (current != null) {
+                _authState.value = current.copy(errorMessage = "Введите двухфакторный пароль.")
+            }
+            return
+        }
+        val activeClient = client
+        if (activeClient == null) {
+            if (current != null) {
+                _authState.value = current.copy(
+                    errorMessage = "TDLib ещё не подключён. Дождитесь соединения и попробуйте снова."
+                )
+            }
+            return
+        }
+        activeClient.send(TdApi.CheckAuthenticationPassword(password)) { res ->
+            if (res is TdApi.Error && _authState.value is TelegramAuthState.WaitPassword) {
+                val state = _authState.value as TelegramAuthState.WaitPassword
+                _authState.value = state.copy(
+                    errorMessage = TelegramInput.errorMessage(res.code, res.message)
                 )
             }
         }
     }
 
     fun loadChats(limit: Int = 40) {
-        client?.send(TdApi.LoadChats(TdApi.ChatListMain(), limit)) {}
+        val effectiveLimit = if (currentSettings.performanceLiteMode) minOf(limit, 20) else limit
+        client?.send(TdApi.LoadChats(TdApi.ChatListMain(), effectiveLimit)) {}
     }
 
     fun loadChatHistory(chatId: Long, fromMessageId: Long = 0L, limit: Int = 35) {
@@ -582,33 +715,79 @@ class TdLibClientManager private constructor(
         client?.send(TdApi.OpenStory(chatId, storyId)) {}
     }
 
-    fun sendTextMessage(chatId: Long, text: String, replyToMessageId: Long? = null) {
+    fun sendTextMessage(
+        chatId: Long,
+        text: String,
+        replyToMessageId: Long? = null,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty()) {
+            notifyActionResult(onResult, Result.failure(IllegalArgumentException("Введите сообщение")))
+            return
+        }
+        val activeClient = client
+        if (activeClient == null) {
+            notifyActionResult(
+                onResult,
+                Result.failure(IllegalStateException("TDLib ещё не подключён"))
+            )
+            return
+        }
         val content = TdApi.InputMessageText().apply {
             this.text = TdApi.FormattedText(trimmed, emptyArray())
         }
         val replyTo = replyToMessageId?.let { id ->
             TdApi.InputMessageReplyToMessage().apply { messageId = id }
         }
-        client?.send(TdApi.SendMessage(chatId, null, replyTo, null, null, content)) { res ->
-            if (res is TdApi.Message) {
-                ayuCacheQueue.trySend(res)
-                appendOrUpdateLiveMessage(res)
-                if (currentSettings.ghostModeEnabled &&
-                    currentSettings.ghostDontSendRead &&
-                    currentSettings.ghostReadOnReply
-                ) {
-                    val latestId = _liveMessagesByChat.value[chatId]?.firstOrNull()?.id ?: res.id
-                    markMessagesViewed(chatId, longArrayOf(latestId), forceEvenInGhost = true)
+        activeClient.send(TdApi.SendMessage(chatId, null, replyTo, null, null, content)) { res ->
+            val result = when (res) {
+                is TdApi.Message -> {
+                    ayuCacheQueue.trySend(res)
+                    appendOrUpdateLiveMessage(res)
+                    if (currentSettings.ghostModeEnabled &&
+                        currentSettings.ghostDontSendRead &&
+                        currentSettings.ghostReadOnReply
+                    ) {
+                        val latestId = _liveMessagesByChat.value[chatId]?.firstOrNull()?.id ?: res.id
+                        markMessagesViewed(chatId, longArrayOf(latestId), forceEvenInGhost = true)
+                    }
+                    Result.success(Unit)
                 }
+                is TdApi.Error -> Result.failure(
+                    IllegalStateException(TelegramInput.errorMessage(res.code, res.message))
+                )
+                else -> Result.failure(IllegalStateException("Telegram вернул неожиданный ответ"))
             }
+            notifyActionResult(onResult, result)
         }
     }
 
-    fun sendPhotoUri(chatId: Long, uri: Uri, caption: String = "", replyToMessageId: Long? = null) {
+    fun sendPhotoUri(
+        chatId: Long,
+        uri: Uri,
+        caption: String = "",
+        replyToMessageId: Long? = null,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
         scope.launch {
-            val tempFile = copyUriToCacheFile(uri) ?: return@launch
+            val tempFile = copyUriToCacheFile(uri)
+            if (tempFile == null) {
+                notifyActionResult(
+                    onResult,
+                    Result.failure(IllegalArgumentException("Не удалось открыть выбранную фотографию"))
+                )
+                return@launch
+            }
+            val activeClient = client
+            if (activeClient == null) {
+                tempFile.delete()
+                notifyActionResult(
+                    onResult,
+                    Result.failure(IllegalStateException("TDLib ещё не подключён"))
+                )
+                return@launch
+            }
             val content = TdApi.InputMessagePhoto().apply {
                 photo = TdApi.InputFileLocal(tempFile.absolutePath)
                 this.caption = TdApi.FormattedText(caption.trim(), emptyArray())
@@ -616,12 +795,32 @@ class TdLibClientManager private constructor(
             val replyTo = replyToMessageId?.let { id ->
                 TdApi.InputMessageReplyToMessage().apply { messageId = id }
             }
-            client?.send(TdApi.SendMessage(chatId, null, replyTo, null, null, content)) { res ->
-                if (res is TdApi.Message) {
-                    ayuCacheQueue.trySend(res)
-                    appendOrUpdateLiveMessage(res)
+            try {
+                activeClient.send(TdApi.SendMessage(chatId, null, replyTo, null, null, content)) { res ->
+                    tempFile.delete()
+                    val result = when (res) {
+                        is TdApi.Message -> {
+                            ayuCacheQueue.trySend(res)
+                            appendOrUpdateLiveMessage(res)
+                            Result.success(Unit)
+                        }
+                        is TdApi.Error -> Result.failure(
+                            IllegalStateException(TelegramInput.errorMessage(res.code, res.message))
+                        )
+                        else -> Result.failure(IllegalStateException("Telegram вернул неожиданный ответ"))
+                    }
+                    notifyActionResult(onResult, result)
                 }
+            } catch (error: Exception) {
+                tempFile.delete()
+                notifyActionResult(onResult, Result.failure(error))
             }
+        }
+    }
+
+    private fun notifyActionResult(callback: (Result<Unit>) -> Unit, result: Result<Unit>) {
+        scope.launch {
+            withContext(Dispatchers.Main) { callback(result) }
         }
     }
 
@@ -696,7 +895,9 @@ class TdLibClientManager private constructor(
                     refreshProxies()
                     cont.resume(Result.success(Unit))
                 }
-                is TdApi.Error -> cont.resume(Result.failure(IllegalStateException(res.message)))
+                is TdApi.Error -> cont.resume(
+                    Result.failure(IllegalStateException(TelegramInput.errorMessage(res.code, res.message)))
+                )
                 else -> cont.resume(Result.success(Unit))
             }
         }
@@ -722,7 +923,10 @@ class TdLibClientManager private constructor(
                     if (item.id != proxyId) item
                     else when (res) {
                         is TdApi.Seconds -> item.copy(isTesting = false, pingMs = (res.seconds * 1000).toLong().coerceAtLeast(1L))
-                        is TdApi.Error -> item.copy(isTesting = false, errorText = res.message)
+                        is TdApi.Error -> item.copy(
+                            isTesting = false,
+                            errorText = TelegramInput.errorMessage(res.code, res.message)
+                        )
                         else -> item.copy(isTesting = false)
                     }
                 }
@@ -754,7 +958,8 @@ class TdLibClientManager private constructor(
 
     private fun ensureChatPhotoDownloaded(chat: TdApi.Chat) {
         val small = chat.photo?.small ?: return
-        if (small.local.path.isEmpty() && small.local.canBeDownloaded && requestedDownloads.size < 40) {
+        val downloadLimit = if (currentSettings.performanceLiteMode) 12 else 40
+        if (small.local.path.isEmpty() && small.local.canBeDownloaded && requestedDownloads.size < downloadLimit) {
             if (requestedDownloads.add(small.id)) {
                 client?.send(TdApi.DownloadFile(small.id, 4, 0, 0, true)) {}
             }
@@ -1049,15 +1254,22 @@ class TdLibClientManager private constructor(
     }
 
     private fun copyUriToCacheFile(uri: Uri): File? {
+        val outFile = File(context.cacheDir, "upload_${System.currentTimeMillis()}.jpg")
         return try {
-            val outFile = File(context.cacheDir, "upload_${System.currentTimeMillis()}.jpg")
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            val input = context.contentResolver.openInputStream(uri) ?: return null
+            input.use { source ->
                 FileOutputStream(outFile).use { output ->
-                    input.copyTo(output)
+                    source.copyTo(output)
                 }
             }
-            outFile
+            if (outFile.length() == 0L) {
+                outFile.delete()
+                null
+            } else {
+                outFile
+            }
         } catch (e: Exception) {
+            outFile.delete()
             Log.e(TAG, "Failed to copy picker URI", e)
             null
         }

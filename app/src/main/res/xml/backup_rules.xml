@@ -1,13 +1,9 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
--->
+<?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <!-- Telegram credentials and private databases must never leave the device. -->
+    <exclude domain="sharedpref" path="telegram_credentials.xml" />
+    <exclude domain="database" path="." />
+    <exclude domain="file" path="tdlib_db/" />
+    <exclude domain="file" path="tdlib_files/" />
+    <exclude domain="file" path="datastore/nekoayu_vpn.preferences_pb" />
 </full-backup-content>

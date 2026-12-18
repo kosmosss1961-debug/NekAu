@@ -231,11 +231,20 @@ class NekoAyuViewModel(application: Application) {
 
     fun notifyTyping(chatId: Long) = tdLibManager.sendTypingAction(chatId)
 
-    fun sendMessage(chatId: Long, text: String, replyToMessageId: Long? = null) =
-        tdLibManager.sendTextMessage(chatId, text, replyToMessageId)
+    fun sendMessage(
+        chatId: Long,
+        text: String,
+        replyToMessageId: Long? = null,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) = tdLibManager.sendTextMessage(chatId, text, replyToMessageId, onResult)
 
-    fun sendPhoto(chatId: Long, uri: Uri, caption: String = "", replyToMessageId: Long? = null) =
-        tdLibManager.sendPhotoUri(chatId, uri, caption, replyToMessageId)
+    fun sendPhoto(
+        chatId: Long,
+        uri: Uri,
+        caption: String = "",
+        replyToMessageId: Long? = null,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) = tdLibManager.sendPhotoUri(chatId, uri, caption, replyToMessageId, onResult)
 
     fun toggleReaction(chatId: Long, messageId: Long, emoji: String, isChosen: Boolean) =
         tdLibManager.toggleReaction(chatId, messageId, emoji, isChosen)
@@ -357,7 +366,16 @@ class NekoAyuViewModel(application: Application) {
     fun startSelectedVpn(context: Context) {
         val list = vpnProfiles.value
         val selectedId = selectedVpnProfileId.value
-        val profile = list.firstOrNull { it.id == selectedId } ?: list.firstOrNull() ?: return
+        val profile = list.firstOrNull { it.id == selectedId } ?: list.firstOrNull()
+        if (profile == null) {
+            VpnProfileRepository.updateStatus(
+                VpnStatusSnapshot(
+                    state = VpnConnectionState.ERROR,
+                    errorMessage = "Сначала импортируйте и выберите VPN-профиль"
+                )
+            )
+            return
+        }
         NekoVpnService.startVpn(context, profile)
     }
 

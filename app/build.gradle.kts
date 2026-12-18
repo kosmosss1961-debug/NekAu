@@ -1,9 +1,9 @@
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    id("org.jetbrains.kotlin.plugin.serialization")
-    id("com.google.devtools.ksp")
-    id("com.google.android.libraries.mapsplatform.secrets-gradle-plugin")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.google.devtools.ksp)
+    alias(libs.plugins.secrets)
 }
 
 android {
@@ -16,14 +16,14 @@ android {
         // existing debug installation can be upgraded when signatures match.
         minSdk = 19
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0-android44"
+        versionCode = 3
+        versionName = "0.5.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    // Keep the AI Studio signing configuration, but use a debug-signed APK
-    // when no release credentials are available.
+    // Release builds require KEYSTORE_PATH, STORE_PASSWORD and KEY_PASSWORD.
+    // Debug builds use the local debug keystore created by CI.
     signingConfigs {
         create("release") {
             val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
@@ -78,6 +78,10 @@ android {
         includeInApk = false
         includeInBundle = true
     }
+
+    lint {
+        abortOnError = true
+    }
 }
 
 secrets {
@@ -87,34 +91,29 @@ secrets {
 }
 
 dependencies {
-    // Room/DataStore versions from the API-19-compatible AndroidX line.
-    implementation("androidx.room:room-runtime:2.5.2")
-    implementation("androidx.room:room-ktx:2.5.2")
-    implementation("androidx.datastore:datastore-preferences:1.0.0")
-    ksp("androidx.room:room-compiler:2.5.2")
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    implementation(libs.androidx.datastore.preferences)
+    ksp(libs.androidx.room.compiler)
 
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.6.4")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
 
-    // TDLib 1.8.6 contains the current TdApi used by NekoAyu. Its 32-bit
-    // native libraries are built for Android API 16; 64-bit libraries need
-    // API 21 and are used only on devices that support them.
-    implementation("com.github.tdlibx:td:1.8.6") {
+    // TDLib 1.8.6 contains the native libraries used by the API-19 port.
+    implementation(libs.tdlib) {
         exclude(group = "androidx.annotation", module = "annotation")
     }
-    implementation("androidx.annotation:annotation:1.7.0")
+    implementation(libs.androidx.annotation)
 
     // OkHttp 3.12 is the last line supporting old Android releases.
-    implementation("com.squareup.okhttp3:okhttp:3.12.13")
-    implementation("com.google.zxing:core:3.5.3")
+    implementation(libs.okhttp)
+    implementation(libs.zxing.core)
 
-    // AndroidX Test 1.6.x is the last line supporting API 19. Newer
-    // AndroidX releases may require API 21 and must not be used here.
-    androidTestImplementation("androidx.test:core:1.6.1")
-    androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("androidx.test:core:1.6.1")
-    testImplementation("org.robolectric:robolectric:4.12.2")
+    testImplementation(libs.junit)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.robolectric)
 }

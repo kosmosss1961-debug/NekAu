@@ -79,6 +79,7 @@ object VpnConfigParser {
         val t = input.trim()
         return (t.startsWith("https://", ignoreCase = true) || t.startsWith("http://", ignoreCase = true)) &&
             !t.startsWith("https://t.me/proxy", ignoreCase = true) &&
+            !t.startsWith("https://t.me/socks", ignoreCase = true) &&
             !t.contains("@") &&
             !t.contains("\n")
     }

@@ -2,6 +2,7 @@ package com.example.ui.views
 
 import android.content.Context
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -120,3 +121,9 @@ fun horizontalRule(context: Context, color: Int): View = View(context).apply {
     setBackgroundColor(color)
     setPadding(0, context.dp(4), 0, context.dp(4))
 }
+
+fun roundedBackground(context: Context, color: Int, radiusDp: Int): GradientDrawable =
+    GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = context.dp(radiusDp).toFloat()
+    }

@@ -35,6 +35,7 @@ import com.example.data.telegram.ProxyItem
 import com.example.data.telegram.ProxyKind
 import com.example.data.telegram.StorySummary
 import com.example.data.telegram.TelegramAuthState
+import com.example.data.telegram.TelegramInput
 import com.example.data.telegram.TelegramUserProfile
 import com.example.ui.viewmodel.NekoAyuViewModel
 import com.example.ui.views.NativePalette
@@ -44,6 +45,7 @@ import com.example.ui.views.actionButton
 import com.example.ui.views.dp
 import com.example.ui.views.horizontalLayout
 import com.example.ui.views.horizontalRule
+import com.example.ui.views.roundedBackground
 import com.example.ui.views.inputField
 import com.example.ui.views.scrollContainer
 import com.example.ui.views.switchRow
@@ -72,6 +74,7 @@ class MainActivity : Activity() {
     private var messageJob: Job? = null
 
     private var screen = Screen.AUTH
+    private var showApiCredentials = false
     private var activeChatId: Long? = null
     private var authState: TelegramAuthState = TelegramAuthState.Initializing
     private var settings = NekoAyuSettings()
@@ -195,14 +198,17 @@ class MainActivity : Activity() {
         root.addView(content, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     }
 
+    private val textScale: Float
+        get() = settings.fontSizeSp.coerceIn(12, 22) / 15f
+
     private fun themedText(text: CharSequence, size: Float = 16f, bold: Boolean = false): TextView =
-        textView(this, text, palette.text, size, bold)
+        textView(this, text, palette.text, size * textScale, bold)
 
     private fun themedButton(text: String, primary: Boolean = false, action: () -> Unit): Button {
         val p = palette
         return actionButton(this, text, if (primary) p.primary else p.surface, if (primary) Color.WHITE else p.text) {
             action()
-        }
+        }.apply { textSize *= textScale }
     }
 
     private fun themedInput(
@@ -211,7 +217,9 @@ class MainActivity : Activity() {
         type: Int = InputTypes.TEXT,
         singleLine: Boolean = true,
         onChange: (String) -> Unit
-    ) = inputField(this, hint, initial, type, singleLine, onChange)
+    ) = inputField(this, hint, initial, type, singleLine, onChange).apply {
+        textSize *= textScale
+    }
 
     private fun topBar(title: String, showBack: Boolean = true): LinearLayout {
         val p = palette
@@ -232,78 +240,111 @@ class MainActivity : Activity() {
     private fun buildAuthScreen(): View {
         val p = palette
         val box = verticalLayout(this, 24)
-        box.addView(textView(this, "NekoAyu", p.primary, 32f, true))
+        box.addView(themedText("NekoAyu", 32f, true).apply { setTextColor(p.primary) })
         box.addView(themedText("Telegram для Android 4.4.4 (API 19)", 16f))
         box.addView(themedText(authStatusText(), 15f).apply { setPadding(0, dp(12), 0, dp(12)) })
 
-        when (val state = authState) {
-            is TelegramAuthState.MissingApiCredentials -> {
+        val state = authState
+        when {
+            showApiCredentials || state is TelegramAuthState.MissingApiCredentials -> {
+                val required = state is TelegramAuthState.MissingApiCredentials
                 box.addView(themedText("Введите свои Telegram API ID и API Hash (my.telegram.org). Они сохранятся только на этом устройстве.", 15f))
                 box.addView(themedInput("Telegram API ID", apiIdInput, InputTypes.NUMBER) { apiIdInput = it })
-                box.addView(themedInput("Telegram API Hash", apiHashInput) { apiHashInput = it })
+                box.addView(themedInput(
+                    "Telegram API Hash",
+                    apiHashInput,
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                ) { apiHashInput = it })
                 box.addView(themedButton("Сохранить и продолжить", primary = true) {
                     val id = apiIdInput.toIntOrNull() ?: 0
-                    if (id <= 0 || apiHashInput.isBlank()) {
+                    if (!TelegramInput.isValidApiId(id) || !TelegramInput.isValidApiHash(apiHashInput)) {
                         Toast.makeText(this, "Укажите корректные API ID и API Hash", Toast.LENGTH_LONG).show()
                     } else {
-                        viewModel.setTelegramApiCredentials(id, apiHashInput)
+                        val hash = apiHashInput.trim()
+                        showApiCredentials = false
+                        apiHashInput = ""
+                        viewModel.setTelegramApiCredentials(id, hash)
                     }
                 })
-            }
-            is TelegramAuthState.WaitQrCode -> {
-                box.addView(sectionTitle("Вход по QR-коду"))
-                qrBitmap(state.link)?.let { bitmap ->
-                    box.addView(ImageView(this).apply {
-                        setImageBitmap(bitmap)
-                        layoutParams = LinearLayout.LayoutParams(dp(260), dp(260))
-                        scaleType = ImageView.ScaleType.CENTER_INSIDE
+                if (!required) {
+                    box.addView(themedButton("Отмена") {
+                        showApiCredentials = false
+                        render()
                     })
                 }
-                box.addView(themedText(state.link, 13f))
-                box.addView(themedButton("Войти по номеру") {
-                    viewModel.cancelQrLogin()
-                    phoneInput = ""
-                })
             }
-            is TelegramAuthState.WaitCode -> {
-                box.addView(themedText("Код из Telegram: ${state.phoneNumber}", 15f))
-                box.addView(themedInput("Код", codeInput, InputTypes.NUMBER) { codeInput = it })
-                box.addView(themedButton("Отправить код", primary = true) {
-                    viewModel.submitCode(codeInput)
-                })
-            }
-            is TelegramAuthState.WaitPassword -> {
-                box.addView(themedText("Двухфакторный пароль. Подсказка: ${state.passwordHint}", 15f))
-                box.addView(themedInput("Пароль", passwordInput, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD) {
-                    passwordInput = it
-                })
-                box.addView(themedButton("Разблокировать", primary = true) {
-                    viewModel.submitPassword(passwordInput)
-                })
-            }
-            else -> {
-                val phoneField = themedInput("Номер телефона, например +7 999 123-45-67", phoneInput, InputTypes.PHONE) {
-                    phoneInput = it
+            state is TelegramAuthState.WaitQrCode -> {
+                    box.addView(sectionTitle("Вход по QR-коду"))
+                    val bitmap = qrBitmap(state.link)
+                    if (bitmap != null) {
+                        box.addView(ImageView(this).apply {
+                            setImageBitmap(bitmap)
+                            layoutParams = LinearLayout.LayoutParams(dp(260), dp(260))
+                            scaleType = ImageView.ScaleType.CENTER_INSIDE
+                        })
+                    } else {
+                        box.addView(themedText("Не удалось создать QR-код. Попробуйте вход по номеру.", 15f))
+                    }
+                    box.addView(themedText(state.link, 13f))
+                    box.addView(themedButton("Войти по номеру") {
+                        viewModel.cancelQrLogin()
+                        phoneInput = ""
+                    })
                 }
-                box.addView(phoneField)
-                box.addView(themedButton("Получить код", primary = true) {
-                    val number = phoneField.text.toString()
-                    phoneInput = number
-                    viewModel.submitPhone(number)
-                })
-                box.addView(themedButton("Войти по QR-коду") {
-                    viewModel.requestQrLogin()
-                })
-            }
+            state is TelegramAuthState.WaitCode -> {
+                    box.addView(themedText("Код из Telegram: ${state.phoneNumber}", 15f))
+                    box.addView(themedText(state.codeHint, 14f))
+                    // Some TDLib authentication methods return a word or a
+                    // phrase instead of digits, so a numeric keyboard is not
+                    // a valid restriction here.
+                    box.addView(themedInput("Код", codeInput, InputTypes.TEXT) { codeInput = it })
+                    box.addView(themedButton("Отправить код", primary = true) {
+                        viewModel.submitCode(codeInput)
+                    })
+                }
+            state is TelegramAuthState.WaitPassword -> {
+                    box.addView(themedText("Двухфакторный пароль. Подсказка: ${state.passwordHint}", 15f))
+                    box.addView(themedInput("Пароль", passwordInput, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD) {
+                        passwordInput = it
+                    })
+                    box.addView(themedButton("Разблокировать", primary = true) {
+                        viewModel.submitPassword(passwordInput)
+                    })
+                }
+                else -> {
+                    val phoneField = themedInput("Номер телефона, например +7 999 123-45-67", phoneInput, InputTypes.PHONE) {
+                        phoneInput = it
+                    }
+                    box.addView(phoneField)
+                    box.addView(themedButton("Получить код", primary = true) {
+                        val number = phoneField.text.toString()
+                        phoneInput = number
+                        viewModel.submitPhone(number)
+                    })
+                    box.addView(themedButton("Войти по QR-коду") {
+                        viewModel.requestQrLogin()
+                    })
+                    box.addView(themedButton("API ключи") {
+                        showApiCredentials = true
+                        render()
+                    })
+                }
         }
 
-        if (authState is TelegramAuthState.Error) {
-            box.addView(themedText((authState as TelegramAuthState.Error).message, 15f))
-        }
-        (authState as? TelegramAuthState.WaitPhoneNumber)?.errorMessage?.takeIf { it.isNotBlank() }?.let {
+        (authState as? TelegramAuthState.Error)?.message?.let {
             box.addView(themedText(it, 15f))
         }
+        (authState as? TelegramAuthState.WaitPhoneNumber)?.let { state ->
+            state.errorMessage?.takeIf { it.isNotBlank() }?.let { box.addView(themedText(it, 15f)) }
+            state.statusMessage?.takeIf { it.isNotBlank() }?.let { box.addView(themedText(it, 15f)) }
+        }
         (authState as? TelegramAuthState.WaitCode)?.errorMessage?.takeIf { it.isNotBlank() }?.let {
+            box.addView(themedText(it, 15f))
+        }
+        (authState as? TelegramAuthState.WaitPassword)?.errorMessage?.takeIf { it.isNotBlank() }?.let {
+            box.addView(themedText(it, 15f))
+        }
+        (authState as? TelegramAuthState.WaitQrCode)?.errorMessage?.takeIf { it.isNotBlank() }?.let {
             box.addView(themedText(it, 15f))
         }
         box.addView(horizontalRule(this, p.divider))
@@ -329,25 +370,31 @@ class MainActivity : Activity() {
         box.addView(topBar("NekoAyu", showBack = false))
         val userName = currentUser?.fullName ?: "Не авторизован"
         box.addView(themedText("$userName • ${connectionLabel()}", 14f))
+        val phoneNumber = currentUser?.phoneNumber
+        if (!settings.hidePhoneNumber && !phoneNumber.isNullOrBlank()) {
+            box.addView(themedText(phoneNumber, 14f))
+        }
         box.addView(themedInput("Поиск чатов", searchQuery) {
             searchQuery = it
             viewModel.updateSearchQuery(it)
         })
 
-        val folderScroll = HorizontalScrollView(this)
-        val folderRow = horizontalLayout(this, 4)
-        val folderItems = folders.ifEmpty {
-            FolderCategory.values().map { ChatFolderTab(it.id, it.title) }
+        if (settings.showFolderTabs) {
+            val folderScroll = HorizontalScrollView(this)
+            val folderRow = horizontalLayout(this, 4)
+            val folderItems = folders.ifEmpty {
+                FolderCategory.values().map { ChatFolderTab(it.id, it.title) }
+            }
+            folderItems.forEach { folder ->
+                folderRow.addView(themedButton(folder.title + if (folder.unreadCount > 0) " (${folder.unreadCount})" else "", primary = folder.id == selectedFolderId) {
+                    viewModel.selectFolder(folder.id)
+                })
+            }
+            folderScroll.addView(folderRow)
+            box.addView(folderScroll)
         }
-        folderItems.forEach { folder ->
-            folderRow.addView(themedButton(folder.title + if (folder.unreadCount > 0) " (${folder.unreadCount})" else "", primary = folder.id == selectedFolderId) {
-                viewModel.selectFolder(folder.id)
-            })
-        }
-        folderScroll.addView(folderRow)
-        box.addView(folderScroll)
 
-        if (stories.isNotEmpty()) {
+        if (settings.showStoriesBar && stories.isNotEmpty()) {
             val storyScroll = HorizontalScrollView(this)
             val storyRow = horizontalLayout(this, 4)
             stories.forEach { story ->
@@ -392,6 +439,9 @@ class MainActivity : Activity() {
     private fun buildChatScreen(chatId: Long): View {
         val p = palette
         val box = verticalLayout(this, 0)
+        if (settings.showChatWallpaper) {
+            box.setBackgroundResource(R.drawable.img_chat_wallpaper_1797496400082)
+        }
         val chat = chats.firstOrNull { it.id == chatId }
         box.addView(topBar(chat?.title ?: "Чат"))
         box.addView(themedButton("Загрузить раньше") {
@@ -418,10 +468,21 @@ class MainActivity : Activity() {
             startActivityForResult(intent, REQUEST_PHOTO)
         })
         inputRow.addView(themedButton("Отправить", primary = true) {
-            if (messageInput.isNotBlank()) {
-                viewModel.sendMessage(chatId, messageInput)
-                messageInput = ""
-                render()
+            if (messageInput.isBlank()) {
+                Toast.makeText(this, "Введите сообщение", Toast.LENGTH_SHORT).show()
+            } else {
+                viewModel.sendMessage(chatId, messageInput) { result ->
+                    if (result.isSuccess) {
+                        messageInput = ""
+                    } else {
+                        Toast.makeText(
+                            this,
+                            result.exceptionOrNull()?.message ?: "Не удалось отправить сообщение",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    render()
+                }
             }
         })
         box.addView(inputRow)
@@ -491,9 +552,6 @@ class MainActivity : Activity() {
         })
         box.addView(switchRow(this, "Скрывать номер", settings.hidePhoneNumber, p.text) {
             viewModel.updateBoolPref("hide_phone", it)
-        })
-        box.addView(switchRow(this, "Обход ограничений пересылки", settings.bypassForwardRestriction, p.text) {
-            viewModel.updateBoolPref("bypass_forward", it)
         })
 
         box.addView(sectionTitle("Telegram"))
@@ -623,10 +681,12 @@ class MainActivity : Activity() {
             row.addView(actions)
             box.addView(row)
         }
-        val vpnActions = horizontalLayout(this, 4)
-        vpnActions.addView(themedButton("Подключить") { viewModel.startSelectedVpn(this) })
-        vpnActions.addView(themedButton("Отключить") { viewModel.stopVpn(this) })
-        box.addView(vpnActions)
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            val vpnActions = horizontalLayout(this, 4)
+            vpnActions.addView(themedButton("Подключить") { viewModel.startSelectedVpn(this) })
+            vpnActions.addView(themedButton("Отключить") { viewModel.stopVpn(this) })
+            box.addView(vpnActions)
+        }
         vpnStatus.errorMessage?.let { box.addView(themedText(it, 14f)) }
         return scrollContainer(this, box, p.background)
     }
@@ -689,7 +749,11 @@ class MainActivity : Activity() {
             val p = palette
             val item = items[position]
             val row = verticalLayout(this@MainActivity, 10)
-            row.setBackgroundColor(if (item.isOutgoing) p.outgoing else p.incoming)
+            row.background = roundedBackground(
+                this@MainActivity,
+                if (item.isOutgoing) p.outgoing else p.incoming,
+                settings.bubbleRadiusDp
+            )
             if (!item.isOutgoing) row.addView(themedText(item.senderName.ifBlank { "Пользователь" }, 13f, true))
             val body = item.translatedText ?: item.text
             row.addView(themedText(body.ifBlank { mediaLabel(item.mediaType) }, 16f))
@@ -750,9 +814,20 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_PHOTO && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            activeChatId?.let { viewModel.sendPhoto(it, uri, messageInput) }
-            messageInput = ""
-            render()
+            val chatId = activeChatId ?: return
+            viewModel.sendPhoto(chatId, uri, messageInput) { result ->
+                if (result.isSuccess) {
+                    messageInput = ""
+                    Toast.makeText(this, "Фотография отправлена", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(
+                        this,
+                        result.exceptionOrNull()?.message ?: "Не удалось отправить фотографию",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                render()
+            }
         }
     }
 

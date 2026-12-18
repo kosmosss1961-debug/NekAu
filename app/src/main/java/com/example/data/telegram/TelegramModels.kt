@@ -3,8 +3,16 @@ package com.example.data.telegram
 sealed interface TelegramAuthState {
     data object Initializing : TelegramAuthState
     data object MissingApiCredentials : TelegramAuthState
-    data class WaitPhoneNumber(val errorMessage: String? = null) : TelegramAuthState
-    data class WaitCode(val phoneNumber: String, val codeLength: Int = 5, val errorMessage: String? = null) : TelegramAuthState
+    data class WaitPhoneNumber(
+        val errorMessage: String? = null,
+        val statusMessage: String? = null
+    ) : TelegramAuthState
+    data class WaitCode(
+        val phoneNumber: String,
+        val codeLength: Int = 5,
+        val errorMessage: String? = null,
+        val codeHint: String = "Введите код подтверждения"
+    ) : TelegramAuthState
     data class WaitPassword(val passwordHint: String, val errorMessage: String? = null) : TelegramAuthState
     data class WaitQrCode(val link: String, val errorMessage: String? = null) : TelegramAuthState
     data object Ready : TelegramAuthState

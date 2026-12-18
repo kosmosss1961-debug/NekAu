@@ -1,6 +1,8 @@
 package com.example.ui.views
 
+import android.content.res.Resources
 import android.graphics.Color
+import android.os.Build
 import com.example.data.preferences.NekoAyuSettings
 import com.example.data.preferences.ThemeMode
 
@@ -20,7 +22,12 @@ object NativeTheme {
     fun palette(settings: NekoAyuSettings): NativePalette {
         val dark = settings.themeMode == ThemeMode.NIGHT
         val preset = if (dark) settings.nightPreset else settings.dayPreset
-        val primary = settings.customAccentHex?.let(::color) ?: color(preset.primaryHex)
+        val useSystemAccent = settings.useDynamicColor && Build.VERSION.SDK_INT >= 31
+        val primary = when {
+            useSystemAccent -> Resources.getSystem().getColor(android.R.color.system_accent1_600)
+            settings.customAccentHex != null -> color(settings.customAccentHex)
+            else -> color(preset.primaryHex)
+        }
         return NativePalette(
             background = color(preset.backgroundHex),
             surface = color(preset.surfaceHex),
