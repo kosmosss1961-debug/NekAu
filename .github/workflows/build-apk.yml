@@ -164,10 +164,15 @@ jobs:
           fi
           echo "Using SDK manager: $SDKMANAGER"
           rm -rf "$ANDROID_HOME/emulator"
-          if ! "$SDKMANAGER" "emulator;34.1.19" \
-            "system-images;android-19;google_apis;armeabi-v7a" 2>&1 | tee sdkmanager-arm.log; then
-            sed 's/\r/\n/g' sdkmanager-arm.log | tail -12 | sed 's/^/::error::/' || true
-            exit 1
+          set +e
+          "$SDKMANAGER" "emulator;34.1.19" \
+            "system-images;android-19;google_apis;armeabi-v7a" 2>&1 | tee sdkmanager-arm.log
+          SDK_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "$SDK_STATUS" -ne 0 ]; then
+            echo "::error::SDK manager exit code: $SDK_STATUS"
+            tail -c 4000 sdkmanager-arm.log | base64 -w0 | sed 's/^/::error::SDK_LOG_BASE64=/' || true
+            exit "$SDK_STATUS"
           fi
 
       - name: Build app and instrumentation tests
@@ -284,9 +289,6 @@ jobs:
       - name: Annotate emulator failures
         if: failure()
         run: |
-          if [ -f sdkmanager-arm.log ]; then
-            sed 's/\r/\n/g' sdkmanager-arm.log | tail -12 | sed 's/^/::error::/' || true
-          fi
           if [ -f gradle-android-test.log ]; then
             grep -E '(^e:|FAILURE:|What went wrong|Execution failed|error:|Caused by:|Could not|Unsupported)' gradle-android-test.log \
               | head -20 | sed 's/^/::error::/' || true
