@@ -239,7 +239,8 @@ jobs:
         if: failure()
         run: |
           if [ -f gradle-android-test.log ]; then
-            tail -100 gradle-android-test.log | sed 's/^/::error::/' || true
+            grep -E '(^e:|FAILURE:|What went wrong|Execution failed|error:|Caused by:|Could not|Unsupported)' gradle-android-test.log \
+              | head -20 | sed 's/^/::error::/' || true
           else
             echo '::error::Gradle Android test log is missing; failure occurred before Gradle started'
           fi
