@@ -299,9 +299,9 @@ jobs:
             exit 1
           fi
           nohup "$EMULATOR_BIN" -avd lenovo-p70-api19 \
-            -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
+            -no-window -no-audio -no-boot-anim -no-snapshot \
             -accel off -gpu swiftshader_indirect -memory 2048 -partition-size 1024 \
-            -cpu cortex-a53 -verbose -show-kernel \
+            -verbose -show-kernel \
             > emulator.log 2>&1 &
           EMULATOR_PID=$!
           trap 'kill "$EMULATOR_PID" 2>/dev/null || true' EXIT
