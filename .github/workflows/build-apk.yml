@@ -401,7 +401,11 @@ jobs:
             adb shell getprop ro.product.cpu.abilist
             adb shell cat /proc/cpuinfo
           } > device-info.txt 2>&1 || true
-          if ! grep -a -q 'INSTRUMENTATION_CODE: -1' instrumentation.log; then
+          # Android 4.4's am instrument can print INSTRUMENTATION_CODE: -1
+          # after a successful run.  Require the runner's OK summary and all
+          # four test completion statuses instead of treating -1 as a crash.
+          PASSED_TESTS=$(grep -a -c 'INSTRUMENTATION_STATUS_CODE: 0' instrumentation.log || true)
+          if [ "$PASSED_TESTS" -ne 4 ] || ! grep -a -q 'OK (4 tests)' instrumentation.log || grep -a -q 'FAILURES!!!' instrumentation.log; then
             echo '::error::Instrumentation tests failed'
             grep -a -E 'FAIL|ERROR|Exception|Test|INSTRUMENTATION_CODE' instrumentation.log \
               | head -20 | sed 's/^/::error::/' || true
