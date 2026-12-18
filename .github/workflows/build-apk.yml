@@ -244,48 +244,48 @@ jobs:
               'hw.lcd.density=320' \
               'hw.screen.size=5.0' \
               >> "$ANDROID_AVD_HOME/lenovo-p70-api19.avd/config.ini"
-            python3 - <<'PY'
-            from pathlib import Path
-
-            avd = Path.home() / ".android" / "avd" / "lenovo-p70-api19.avd"
-            config = avd / "config.ini"
-            hardware = avd / "hardware-qemu.ini"
-            if not hardware.exists():
-                hardware.write_text(config.read_text())
-            updates = {
-                "hw.cpu.arch": "arm",
-                "hw.cpu.model": "cortex-a53",
-                "hw.cpu.ncore": "4",
-                "hw.ramSize": "2048",
-                "hw.lcd.width": "720",
-                "hw.lcd.height": "1280",
-                "hw.lcd.density": "320",
-                "hw.screen.size": "5.0",
-            }
-            for path in (config, hardware):
-                result = []
-                seen = set()
-                for line in path.read_text().splitlines():
-                    stripped = line.strip()
-                    if stripped and not stripped.startswith("#") and "=" in line:
-                        key = line.split("=", 1)[0].strip()
-                        if key in updates:
-                            if key not in seen:
-                                result.append("%s=%s" % (key, updates[key]))
-                                seen.add(key)
-                            continue
-                    result.append(line)
-                for key, value in updates.items():
-                    if key not in seen:
-                        result.append("%s=%s" % (key, value))
-                path.write_text("\n".join(result) + "\n")
-            PY
-            cp "$ANDROID_AVD_HOME/lenovo-p70-api19.avd/config.ini" avd-config.ini
-            cp "$ANDROID_AVD_HOME/lenovo-p70-api19.avd/hardware-qemu.ini" hardware-qemu.ini
           ) 2>&1 | tee avdmanager.log; then
             tail -60 avdmanager.log | sed 's/^/::error::/' || true
             exit 1
           fi
+          python3 - <<'PY'
+          from pathlib import Path
+
+          avd = Path.home() / ".android" / "avd" / "lenovo-p70-api19.avd"
+          config = avd / "config.ini"
+          hardware = avd / "hardware-qemu.ini"
+          if not hardware.exists():
+              hardware.write_text(config.read_text())
+          updates = {
+              "hw.cpu.arch": "arm",
+              "hw.cpu.model": "cortex-a53",
+              "hw.cpu.ncore": "4",
+              "hw.ramSize": "2048",
+              "hw.lcd.width": "720",
+              "hw.lcd.height": "1280",
+              "hw.lcd.density": "320",
+              "hw.screen.size": "5.0",
+          }
+          for path in (config, hardware):
+              result = []
+              seen = set()
+              for line in path.read_text().splitlines():
+                  stripped = line.strip()
+                  if stripped and not stripped.startswith("#") and "=" in line:
+                      key = line.split("=", 1)[0].strip()
+                      if key in updates:
+                          if key not in seen:
+                              result.append("%s=%s" % (key, updates[key]))
+                              seen.add(key)
+                          continue
+                  result.append(line)
+              for key, value in updates.items():
+                  if key not in seen:
+                      result.append("%s=%s" % (key, value))
+              path.write_text("\n".join(result) + "\n")
+          PY
+          cp "$HOME/.android/avd/lenovo-p70-api19.avd/config.ini" avd-config.ini
+          cp "$HOME/.android/avd/lenovo-p70-api19.avd/hardware-qemu.ini" hardware-qemu.ini
 
       - name: Boot emulator and run smoke tests
         run: |
