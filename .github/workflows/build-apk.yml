@@ -236,12 +236,15 @@ jobs:
               --device "pixel"
             printf '%s\n' \
               'hw.ramSize=2048' \
-              'hw.cpu.ncore=2' \
+              'hw.cpu.arch=arm' \
+              'hw.cpu.model=cortex-a53' \
+              'hw.cpu.ncore=4' \
               'hw.lcd.width=720' \
               'hw.lcd.height=1280' \
               'hw.lcd.density=320' \
               'hw.screen.size=5.0' \
               >> "$ANDROID_AVD_HOME/lenovo-p70-api19.avd/config.ini"
+            cp "$ANDROID_AVD_HOME/lenovo-p70-api19.avd/config.ini" avd-config.ini
           ) 2>&1 | tee avdmanager.log; then
             tail -60 avdmanager.log | sed 's/^/::error::/' || true
             exit 1
@@ -367,6 +370,7 @@ jobs:
           for filename in (
               "instrumentation.log", "logcat.txt", "device-info.txt",
               "native-inspect.txt", "emulator.log", "libleveldbjni-system.so",
+              "avd-config.ini",
           ):
               try:
                   with open(filename, "rb") as source:
@@ -402,6 +406,7 @@ jobs:
             device-info.txt
             native-inspect.txt
             libleveldbjni-system.so
+            avd-config.ini
             emulator.log
             nekoayu-window.xml
           if-no-files-found: warn
