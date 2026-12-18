@@ -218,7 +218,7 @@ jobs:
           adb install -r "$TEST_APK"
           adb shell am force-stop com.aistudio.nekoayu.kxmptz
           adb shell am instrument -w -r \
-            com.aistudio.nekoayu.kxmptz.test/android.test.InstrumentationTestRunner \
+            com.aistudio.nekoayu.kxmptz.test/androidx.test.runner.AndroidJUnitRunner \
             | tee instrumentation.log
           grep -q 'INSTRUMENTATION_CODE: -1' instrumentation.log
 

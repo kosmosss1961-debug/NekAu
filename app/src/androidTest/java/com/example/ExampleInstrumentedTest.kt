@@ -1,9 +1,17 @@
 package com.example
 
-import android.test.AndroidTestCase
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
 
-class ExampleInstrumentedTest : AndroidTestCase() {
-    fun testUseAppContext() {
+@RunWith(AndroidJUnit4::class)
+class ExampleInstrumentedTest {
+    @Test
+    fun useAppContext() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
         assertEquals(BuildConfig.APPLICATION_ID, context.packageName)
     }
 }

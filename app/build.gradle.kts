@@ -19,7 +19,7 @@ android {
         versionCode = 2
         versionName = "1.1.0-android44"
 
-        testInstrumentationRunner = "android.test.InstrumentationTestRunner"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // Keep the AI Studio signing configuration, but use a debug-signed APK
@@ -107,6 +107,12 @@ dependencies {
     // OkHttp 3.12 is the last line supporting old Android releases.
     implementation("com.squareup.okhttp3:okhttp:3.12.13")
     implementation("com.google.zxing:core:3.5.3")
+
+    // AndroidX Test 1.6.x is the last line supporting API 19. Newer
+    // AndroidX releases may require API 21 and must not be used here.
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.test:core:1.6.1")

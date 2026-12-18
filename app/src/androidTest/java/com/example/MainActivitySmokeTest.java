@@ -1,48 +1,58 @@
 package com.example;
 
-import android.test.ActivityInstrumentationTestCase2;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.TextView;
 
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+
 import org.drinkless.tdlib.Client;
 import org.drinkless.tdlib.TdApi;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 
 /** Smoke tests intended to run on an API-19 emulator, including native TDLib. */
-public class MainActivitySmokeTest extends ActivityInstrumentationTestCase2<MainActivity> {
-    public MainActivitySmokeTest() {
-        super("com.aistudio.nekoayu.kxmptz", MainActivity.class);
+@RunWith(AndroidJUnit4.class)
+public class MainActivitySmokeTest {
+    @Test
+    public void launchShowsNekoAyu() {
+        ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class);
+        try {
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity ->
+                    assertTrue("NekoAyu title is missing",
+                            hasText(activity.getWindow().getDecorView(), "NekoAyu")));
+        } finally {
+            scenario.close();
+        }
     }
 
-    @Override
-    protected void setUp() throws Exception {
-        super.setUp();
-        setActivityInitialTouchMode(false);
-    }
-
-    public void testLaunchShowsNekoAyu() {
-        MainActivity activity = getActivity();
-        getInstrumentation().waitForIdleSync();
-        assertTrue("NekoAyu title is missing", hasText(activity.getWindow().getDecorView(), "NekoAyu"));
-    }
-
-    public void testProxyScreenOpens() {
-        final MainActivity activity = getActivity();
-        getInstrumentation().waitForIdleSync();
-        final Button proxyButton = findButton(activity.getWindow().getDecorView(), "Прокси и VPN");
-        assertNotNull("Proxy button is missing", proxyButton);
-        getInstrumentation().runOnMainSync(new Runnable() {
-            @Override
-            public void run() {
+    @Test
+    public void proxyScreenOpens() {
+        ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class);
+        try {
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> {
+                Button proxyButton = findButton(activity.getWindow().getDecorView(), "Прокси и VPN");
+                assertNotNull("Proxy button is missing", proxyButton);
                 proxyButton.performClick();
-            }
-        });
-        getInstrumentation().waitForIdleSync();
-        assertTrue("Proxy screen did not open", hasText(activity.getWindow().getDecorView(), "Системный VPN"));
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> assertTrue("Proxy screen did not open",
+                    hasText(activity.getWindow().getDecorView(), "Системный VPN")));
+        } finally {
+            scenario.close();
+        }
     }
 
-    public void testTdLibNativeLibraryLoads() throws Exception {
+    @Test
+    public void tdLibNativeLibraryLoads() throws Exception {
         TdApi.OptionValue version = Client.execute(new TdApi.GetOption("version"));
         assertTrue("TDLib did not return a version string", version instanceof TdApi.OptionValueString);
     }
