@@ -283,7 +283,17 @@ jobs:
           timeout 240s adb shell am instrument -w -r \
             com.aistudio.nekoayu.kxmptz.test/androidx.test.runner.AndroidJUnitRunner \
             | tee instrumentation.log
-          grep -q 'INSTRUMENTATION_CODE: -1' instrumentation.log
+          adb logcat -d > logcat.txt
+          if ! grep -q 'INSTRUMENTATION_CODE: -1' instrumentation.log; then
+            echo '::error::Instrumentation tests failed'
+            grep -E 'FAIL|ERROR|Exception|Test|INSTRUMENTATION_CODE' instrumentation.log \
+              | head -20 | sed 's/^/::error::/' || true
+            tail -c 6000 instrumentation.log | base64 -w0 \
+              | sed 's/^/::error::INSTRUMENTATION_LOG_BASE64=/' || true
+            grep -E 'AndroidRuntime|FATAL|tdjni|TDLib|NekoAyu|MainActivity' logcat.txt \
+              | tail -c 4000 | base64 -w0 | sed 's/^/::error::LOGCAT_BASE64=/' || true
+            exit 1
+          fi
 
           adb shell uiautomator dump /sdcard/nekoayu-window.xml
           adb pull /sdcard/nekoayu-window.xml .
