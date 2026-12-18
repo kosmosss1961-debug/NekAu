@@ -237,7 +237,7 @@ jobs:
             printf '%s\n' \
               'hw.ramSize=2048' \
               'hw.cpu.arch=arm' \
-              'hw.cpu.model=cortex-a53' \
+              'hw.cpu.model=cortex-a7' \
               'hw.cpu.ncore=4' \
               'hw.lcd.width=720' \
               'hw.lcd.height=1280' \
@@ -258,7 +258,7 @@ jobs:
               hardware.write_text(config.read_text())
           updates = {
               "hw.cpu.arch": "arm",
-              "hw.cpu.model": "cortex-a53",
+              "hw.cpu.model": "cortex-a7",
               "hw.cpu.ncore": "4",
               "hw.ramSize": "2048",
               "hw.lcd.width": "720",
@@ -298,10 +298,14 @@ jobs:
             echo "::error::Android emulator binary not found at $EMULATOR_BIN"
             exit 1
           fi
+          # QEMU2's ARM glue hardcodes cortex-a15.  Pass the ARMv7 NEON
+          # model after -qemu so it is the final QEMU -cpu argument; the
+          # trailing arguments must remain last on the emulator command line.
           nohup "$EMULATOR_BIN" -avd lenovo-p70-api19 \
             -no-window -no-audio -no-boot-anim -no-snapshot \
             -accel off -gpu swiftshader_indirect -memory 2048 -partition-size 1024 \
             -verbose -show-kernel \
+            -qemu -cpu cortex-a7 \
             > emulator.log 2>&1 &
           EMULATOR_PID=$!
           trap 'kill "$EMULATOR_PID" 2>/dev/null || true' EXIT
@@ -328,6 +332,20 @@ jobs:
             echo '::error::Emulator did not boot within 15 minutes'
             fail_with_log
           fi
+
+          adb shell cat /proc/cpuinfo > cpuinfo.txt
+          if ! grep -q 'Features.*neon' cpuinfo.txt; then
+            echo '::error::The emulated ARM CPU does not advertise NEON'
+            cat cpuinfo.txt | sed 's/^/::error::/' || true
+            exit 1
+          fi
+          if ! grep -q 'CPU part[[:space:]]*:[[:space:]]*0xc07' cpuinfo.txt; then
+            echo '::error::The trailing QEMU CPU override did not select cortex-a7'
+            cat cpuinfo.txt | sed 's/^/::error::/' || true
+            exit 1
+          fi
+          CPU_COUNT=$(grep -c '^processor' cpuinfo.txt || true)
+          echo "Emulated CPU count: $CPU_COUNT"
 
           adb shell input keyevent 82 || true
           APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -1)
@@ -406,7 +424,7 @@ jobs:
               "X-GitHub-Api-Version": "2022-11-28",
           }
           for filename in (
-              "instrumentation.log", "logcat.txt", "device-info.txt",
+              "instrumentation.log", "logcat.txt", "device-info.txt", "cpuinfo.txt",
               "native-inspect.txt", "emulator.log", "libleveldbjni-system.so",
               "avd-config.ini", "hardware-qemu.ini",
           ):
@@ -442,6 +460,7 @@ jobs:
             avdmanager.log
             logcat.txt
             device-info.txt
+            cpuinfo.txt
             native-inspect.txt
             libleveldbjni-system.so
             avd-config.ini
