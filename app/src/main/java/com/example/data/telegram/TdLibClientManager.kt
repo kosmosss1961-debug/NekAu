@@ -181,7 +181,10 @@ class TdLibClientManager private constructor(
 
     @Synchronized
     fun initialize() {
-        if (client != null || isInitializing) return
+        synchronized(clientLock) {
+            if (client != null || isInitializing) return
+            pendingClientUpdates.clear()
+        }
         if (!hasValidApiCredentials()) {
             _authState.value = TelegramAuthState.MissingApiCredentials
             return
@@ -213,6 +216,10 @@ class TdLibClientManager private constructor(
                 }
             }
         } catch (t: Throwable) {
+            synchronized(clientLock) {
+                pendingClientUpdates.clear()
+                client = null
+            }
             Log.e(TAG, "Failed to create TDLib client", t)
             _authState.value = TelegramAuthState.Error(t.message ?: "Ошибка инициализации TDLib")
         } finally {

@@ -22,6 +22,7 @@ class TelegramInputTest {
         assertNull(TelegramInput.normalizePhoneNumber("+"))
         assertNull(TelegramInput.normalizePhoneNumber("+1"))
         assertNull(TelegramInput.normalizePhoneNumber("+7999abc"))
+        assertNull(TelegramInput.normalizePhoneNumber("+7999١"))
         assertNull(TelegramInput.normalizePhoneNumber("+1234567890123456"))
     }
 

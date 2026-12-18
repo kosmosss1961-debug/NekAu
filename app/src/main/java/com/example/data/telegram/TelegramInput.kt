@@ -13,7 +13,7 @@ object TelegramInput {
         val digits = clean.drop(1)
         // E.164 numbers contain at most 15 digits. Keep a small minimum so a
         // malformed value such as "+" or "+1" is not sent to TDLib.
-        if (digits.length !in 2..15 || digits.any { !it.isDigit() }) return null
+        if (digits.length !in 2..15 || digits.any { it !in '0'..'9' }) return null
         return clean
     }
 
