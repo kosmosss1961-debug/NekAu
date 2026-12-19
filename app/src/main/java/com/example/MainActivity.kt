@@ -87,6 +87,7 @@ class MainActivity : Activity() {
     private var homePhoneView: TextView? = null
     private var archiveButton: Button? = null
     private var messageInputField: EditText? = null
+    private var messageInputFieldChatId: Long? = null
     private var qrCodeBitmap: Bitmap? = null
     private var qrCodeLink: String? = null
     private var qrCodeInFlight = false
@@ -118,7 +119,7 @@ class MainActivity : Activity() {
     private var passwordInput = ""
     private var apiIdInput = ""
     private var apiHashInput = ""
-    private var messageInput = ""
+    private val messageDrafts = mutableMapOf<Long, String>()
     private var proxyServerInput = ""
     private var proxyPortInput = ""
     private var proxySecretInput = ""
@@ -296,6 +297,7 @@ class MainActivity : Activity() {
         homePhoneView = null
         archiveButton = null
         messageInputField = null
+        messageInputFieldChatId = null
         val p = palette
         root.setBackgroundColor(p.background)
         root.removeAllViews()
@@ -349,12 +351,13 @@ class MainActivity : Activity() {
         archiveButton?.text = "Архив ($deletedCount)"
     }
 
-    private fun syncMessageInput() {
-        messageInputField?.let { field ->
-            if (field.text.toString() != messageInput) {
-                field.setText(messageInput)
-                field.setSelection(messageInput.length)
-            }
+    private fun syncMessageInput(chatId: Long) {
+        val field = messageInputField ?: return
+        if (messageInputFieldChatId != chatId) return
+        val draft = messageDrafts[chatId].orEmpty()
+        if (field.text.toString() != draft) {
+            field.setText(draft)
+            field.setSelection(draft.length)
         }
     }
 
@@ -624,24 +627,26 @@ class MainActivity : Activity() {
         box.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val inputRow = horizontalLayout(this, 4)
-        val input = themedInput("Сообщение", messageInput, InputTypes.TEXT_MULTI_LINE, singleLine = false) {
-            messageInput = it
+        val input = themedInput("Сообщение", messageDrafts[chatId].orEmpty(), InputTypes.TEXT_MULTI_LINE, singleLine = false) {
+            messageDrafts[chatId] = it
         }
         messageInputField = input
+        messageInputFieldChatId = chatId
         input.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         inputRow.addView(input)
         inputRow.addView(themedButton("Фото") { openPhotoPicker() })
         inputRow.addView(themedButton("Отправить", primary = true) {
-            if (messageInput.isBlank()) {
+            val submittedText = messageDrafts[chatId].orEmpty()
+            if (submittedText.isBlank()) {
                 Toast.makeText(this, "Введите сообщение", Toast.LENGTH_SHORT).show()
             } else {
-                viewModel.sendMessage(chatId, messageInput) { result ->
+                viewModel.sendMessage(chatId, submittedText) { result ->
                     if (result.isSuccess) {
-                        // Do not clear a draft belonging to a different chat if
-                        // the user navigated away while TDLib was responding.
-                        if (activeChatId == chatId) {
-                            messageInput = ""
-                            syncMessageInput()
+                        // Clear only the exact draft that was sent. A newer
+                        // draft, or a draft for another chat, must survive.
+                        if (activeChatId == chatId && messageDrafts[chatId] == submittedText) {
+                            messageDrafts[chatId] = ""
+                            syncMessageInput(chatId)
                         }
                     } else {
                         Toast.makeText(
@@ -1096,11 +1101,12 @@ class MainActivity : Activity() {
         if (requestCode == REQUEST_PHOTO && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             val chatId = activeChatId ?: return
-            viewModel.sendPhoto(chatId, uri, messageInput) { result ->
+            val caption = messageDrafts[chatId].orEmpty()
+            viewModel.sendPhoto(chatId, uri, caption) { result ->
                 if (result.isSuccess) {
-                    if (activeChatId == chatId) {
-                        messageInput = ""
-                        syncMessageInput()
+                    if (activeChatId == chatId && messageDrafts[chatId] == caption) {
+                        messageDrafts[chatId] = ""
+                        syncMessageInput(chatId)
                     }
                     Toast.makeText(this, "Фотография отправлена", Toast.LENGTH_SHORT).show()
                 } else {
