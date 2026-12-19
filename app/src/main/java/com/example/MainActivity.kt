@@ -142,6 +142,12 @@ class MainActivity : Activity() {
         uiScope.launch {
             viewModel.authState.collect { value ->
                 authState = value
+                if (value !is TelegramAuthState.Ready) {
+                    messageJob?.cancel()
+                    messageJob = null
+                    markedChatId = null
+                    messageDrafts.clear()
+                }
                 if (value !is TelegramAuthState.Ready && screen != Screen.AUTH && screen != Screen.PROXIES) {
                     screen = Screen.AUTH
                     activeChatId = null
@@ -169,33 +175,40 @@ class MainActivity : Activity() {
         uiScope.launch {
             viewModel.filteredChats.collect { value ->
                 chats = value
-                val adapter = chatAdapter
-                if (screen == Screen.HOME && adapter != null) adapter.update(chats) else scheduleRender()
+                if (screen == Screen.HOME) {
+                    val adapter = chatAdapter
+                    if (adapter != null) adapter.update(chats) else scheduleRender()
+                }
             }
         }
         uiScope.launch {
             viewModel.folderTabs.collect { value ->
                 folders = value
-                if (screen == Screen.HOME && folderRow != null) renderFolderTabs() else if (screen == Screen.HOME) scheduleRender()
+                if (screen == Screen.HOME) {
+                    if (folderRow != null) renderFolderTabs()
+                    else if (settings.showFolderTabs) scheduleRender()
+                }
             }
         }
         uiScope.launch {
             viewModel.stories.collect { value ->
                 stories = value
-                if (screen == Screen.HOME && storiesRow != null) renderStories() else if (screen == Screen.HOME) scheduleRender()
+                if (screen == Screen.HOME) {
+                    if (storiesRow != null) renderStories()
+                    else if (settings.showStoriesBar && stories.isNotEmpty()) scheduleRender()
+                }
             }
         }
         uiScope.launch {
             viewModel.selectedFolderId.collect { value ->
                 selectedFolderId = value
-                if (screen == Screen.HOME && folderRow != null) renderFolderTabs() else if (screen == Screen.HOME) scheduleRender()
+                if (screen == Screen.HOME && folderRow != null) renderFolderTabs()
             }
         }
         uiScope.launch {
             viewModel.searchQuery.collect { value ->
-                searchQuery = value
                 // The search field and its adapter already contain the new value.
-                if (screen != Screen.HOME) scheduleRender()
+                searchQuery = value
             }
         }
         uiScope.launch {
