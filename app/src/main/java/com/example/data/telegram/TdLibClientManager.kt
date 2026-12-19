@@ -28,6 +28,7 @@ import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -177,6 +178,11 @@ class TdLibClientManager private constructor(
             delay(500L)
             initialize()
         }
+    }
+
+    /** Keep native TDLib startup off Android's main thread on slow API-19 devices. */
+    fun initializeAsync() {
+        scope.launch { initialize() }
     }
 
     @Synchronized
@@ -596,7 +602,7 @@ class TdLibClientManager private constructor(
             _authState.value = TelegramAuthState.WaitPhoneNumber(
                 errorMessage = "TDLib ещё не подключён. Дождитесь соединения с Telegram и попробуйте снова."
             )
-            initialize()
+            initializeAsync()
             return
         }
 
@@ -858,7 +864,7 @@ class TdLibClientManager private constructor(
             if (tempFile == null) {
                 notifyActionResult(
                     onResult,
-                    Result.failure(IllegalArgumentException("Не удалось открыть выбранную фотографию"))
+                    Result.failure(IllegalArgumentException("Не удалось открыть выбранную фотографию размером до 20 МБ"))
                 )
                 return@launch
             }
@@ -878,26 +884,32 @@ class TdLibClientManager private constructor(
             val replyTo = replyToMessageId?.let { id ->
                 TdApi.InputMessageReplyToMessage().apply { messageId = id }
             }
-            try {
-                activeClient.send(TdApi.SendMessage(chatId, null, replyTo, null, null, content)) { res ->
-                    tempFile.delete()
-                    val result = when (res) {
-                        is TdApi.Message -> {
-                            ayuCacheQueue.trySend(res)
-                            appendOrUpdateLiveMessage(res)
-                            Result.success(Unit)
+            val result = try {
+                withTimeoutOrNull(45_000L) {
+                    suspendCancellableCoroutine<Result<Unit>> { continuation ->
+                        activeClient.send(TdApi.SendMessage(chatId, null, replyTo, null, null, content)) { res ->
+                            if (!continuation.isActive) return@send
+                            val sendResult = when (res) {
+                                is TdApi.Message -> {
+                                    ayuCacheQueue.trySend(res)
+                                    appendOrUpdateLiveMessage(res)
+                                    Result.success(Unit)
+                                }
+                                is TdApi.Error -> Result.failure(
+                                    IllegalStateException(TelegramInput.errorMessage(res.code, res.message))
+                                )
+                                else -> Result.failure(IllegalStateException("Telegram вернул неожиданный ответ"))
+                            }
+                            continuation.resume(sendResult)
                         }
-                        is TdApi.Error -> Result.failure(
-                            IllegalStateException(TelegramInput.errorMessage(res.code, res.message))
-                        )
-                        else -> Result.failure(IllegalStateException("Telegram вернул неожиданный ответ"))
                     }
-                    notifyActionResult(onResult, result)
-                }
+                } ?: Result.failure(IOException("Telegram не ответил на отправку фотографии"))
             } catch (error: Exception) {
+                Result.failure(error)
+            } finally {
                 tempFile.delete()
-                notifyActionResult(onResult, Result.failure(error))
             }
+            notifyActionResult(onResult, result)
         }
     }
 
@@ -1373,7 +1385,7 @@ class TdLibClientManager private constructor(
             val input = context.contentResolver.openInputStream(uri) ?: return null
             input.use { source ->
                 FileOutputStream(outFile).use { output ->
-                    source.copyTo(output)
+                    PhotoFileUtils.copyWithLimit(source, output)
                 }
             }
             if (outFile.length() == 0L) {

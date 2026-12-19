@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -14,6 +15,7 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.BaseAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -58,8 +60,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,6 +76,22 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var messageJob: Job? = null
+    private var renderJob: Job? = null
+
+    private var chatAdapter: ChatAdapter? = null
+    private var messageAdapter: MessageAdapter? = null
+    private var archiveAdapter: ArchiveAdapter? = null
+    private var folderRow: LinearLayout? = null
+    private var storiesRow: LinearLayout? = null
+    private var homeSubtitle: TextView? = null
+    private var homePhoneView: TextView? = null
+    private var archiveButton: Button? = null
+    private var messageInputField: EditText? = null
+    private var qrCodeBitmap: Bitmap? = null
+    private var qrCodeLink: String? = null
+    private var qrCodeInFlight = false
+    private var qrRequestId = 0
+    private var isDestroyed = false
 
     private var screen = Screen.AUTH
     private var showApiCredentials = false
@@ -125,33 +145,95 @@ class MainActivity : Activity() {
                     activeChatId = null
                 }
                 if (value is TelegramAuthState.Ready && screen == Screen.AUTH) screen = Screen.HOME
-                render()
+                scheduleRender()
             }
         }
-        uiScope.launch { viewModel.settings.collect { settings = it; render() } }
-        uiScope.launch { viewModel.connectionStatus.collect { render() } }
+        uiScope.launch { viewModel.settings.collect { settings = it; scheduleRender() } }
+        uiScope.launch { viewModel.connectionStatus.collect { updateHomeHeader() } }
         uiScope.launch {
             viewModel.operationErrors.collect { message ->
                 Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
             }
         }
-        uiScope.launch { viewModel.currentUser.collect { currentUser = it; render() } }
-        uiScope.launch { viewModel.filteredChats.collect { chats = it; render() } }
-        uiScope.launch { viewModel.folderTabs.collect { folders = it; render() } }
-        uiScope.launch { viewModel.stories.collect { stories = it; render() } }
-        uiScope.launch { viewModel.selectedFolderId.collect { selectedFolderId = it; render() } }
-        uiScope.launch { viewModel.searchQuery.collect { searchQuery = it; render() } }
-        uiScope.launch { viewModel.proxies.collect { proxies = it; render() } }
         uiScope.launch {
-            viewModel.vpnProfiles.collect {
-                vpnProfiles = it
-                render()
+            viewModel.currentUser.collect { value ->
+                val oldPhoneVisible = homePhoneView != null
+                currentUser = value
+                updateHomeHeader()
+                val newPhoneVisible = !settings.hidePhoneNumber && !value?.phoneNumber.isNullOrBlank()
+                if (screen == Screen.HOME && oldPhoneVisible != newPhoneVisible) scheduleRender()
             }
         }
-        uiScope.launch { viewModel.selectedVpnProfileId.collect { selectedVpnProfileId = it; render() } }
-        uiScope.launch { viewModel.vpnStatus.collect { vpnStatus = it; render() } }
-        uiScope.launch { viewModel.deletedMessagesArchive.collect { deletedMessages = it; render() } }
-        uiScope.launch { viewModel.deletedCount.collect { deletedCount = it; render() } }
+        uiScope.launch {
+            viewModel.filteredChats.collect { value ->
+                chats = value
+                val adapter = chatAdapter
+                if (screen == Screen.HOME && adapter != null) adapter.update(chats) else scheduleRender()
+            }
+        }
+        uiScope.launch {
+            viewModel.folderTabs.collect { value ->
+                folders = value
+                if (screen == Screen.HOME && folderRow != null) renderFolderTabs() else if (screen == Screen.HOME) scheduleRender()
+            }
+        }
+        uiScope.launch {
+            viewModel.stories.collect { value ->
+                stories = value
+                if (screen == Screen.HOME && storiesRow != null) renderStories() else if (screen == Screen.HOME) scheduleRender()
+            }
+        }
+        uiScope.launch {
+            viewModel.selectedFolderId.collect { value ->
+                selectedFolderId = value
+                if (screen == Screen.HOME && folderRow != null) renderFolderTabs() else if (screen == Screen.HOME) scheduleRender()
+            }
+        }
+        uiScope.launch {
+            viewModel.searchQuery.collect { value ->
+                searchQuery = value
+                // The search field and its adapter already contain the new value.
+                if (screen != Screen.HOME) scheduleRender()
+            }
+        }
+        uiScope.launch {
+            viewModel.proxies.collect { value ->
+                proxies = value
+                if (screen == Screen.PROXIES) scheduleRender()
+            }
+        }
+        uiScope.launch {
+            viewModel.vpnProfiles.collect { value ->
+                vpnProfiles = value
+                if (screen == Screen.PROXIES) scheduleRender()
+            }
+        }
+        uiScope.launch {
+            viewModel.selectedVpnProfileId.collect { value ->
+                selectedVpnProfileId = value
+                if (screen == Screen.PROXIES) scheduleRender()
+            }
+        }
+        uiScope.launch {
+            viewModel.vpnStatus.collect { value ->
+                vpnStatus = value
+                if (screen == Screen.PROXIES) scheduleRender()
+            }
+        }
+        uiScope.launch {
+            viewModel.deletedMessagesArchive.collect { value ->
+                deletedMessages = value
+                val adapter = archiveAdapter
+                if (screen == Screen.ARCHIVE && adapter != null) adapter.update(deletedMessages) else if (screen == Screen.ARCHIVE) scheduleRender()
+            }
+        }
+        uiScope.launch {
+            viewModel.deletedCount.collect { value ->
+                deletedCount = value
+                updateArchiveButton()
+                if (screen == Screen.ARCHIVE) scheduleRender()
+            }
+        }
     }
 
     private fun observeMessages(chatId: Long) {
@@ -164,7 +246,12 @@ class MainActivity : Activity() {
                     markedChatId = chatId
                     viewModel.markChatRead(chatId, messages.map { it.id }.toLongArray())
                 }
-                render()
+                val adapter = messageAdapter
+                if (screen == Screen.CHAT && activeChatId == chatId && adapter != null) {
+                    adapter.update(messages)
+                } else {
+                    scheduleRender()
+                }
             }
         }
     }
@@ -186,8 +273,29 @@ class MainActivity : Activity() {
     private val palette: NativePalette
         get() = NativeTheme.palette(settings)
 
+    /** Coalesce bursts of TDLib updates into one UI pass. */
+    private fun scheduleRender() {
+        if (!::root.isInitialized || isDestroyed || renderJob?.isActive == true) return
+        renderJob = uiScope.launch {
+            delay(40L)
+            renderJob = null
+            render()
+        }
+    }
+
     private fun render() {
-        if (!::root.isInitialized) return
+        if (!::root.isInitialized || isDestroyed) return
+        renderJob?.cancel()
+        renderJob = null
+        chatAdapter = null
+        messageAdapter = null
+        archiveAdapter = null
+        folderRow = null
+        storiesRow = null
+        homeSubtitle = null
+        homePhoneView = null
+        archiveButton = null
+        messageInputField = null
         val p = palette
         root.setBackgroundColor(p.background)
         root.removeAllViews()
@@ -201,6 +309,53 @@ class MainActivity : Activity() {
             else -> buildHomeScreen()
         }
         root.addView(content, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+
+    private fun updateHomeHeader() {
+        homeSubtitle?.text = "${currentUser?.fullName ?: "Не авторизован"} • ${connectionLabel()}"
+        homePhoneView?.let { view ->
+            val phone = currentUser?.phoneNumber
+            if (!settings.hidePhoneNumber && !phone.isNullOrBlank()) {
+                view.text = phone
+                view.visibility = View.VISIBLE
+            } else {
+                view.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun renderFolderTabs() {
+        val row = folderRow ?: return
+        row.removeAllViews()
+        val items = folders.ifEmpty {
+            FolderCategory.values().map { ChatFolderTab(it.id, it.title) }
+        }
+        items.forEach { folder ->
+            row.addView(themedButton(folder.title + if (folder.unreadCount > 0) " (${folder.unreadCount})" else "", primary = folder.id == selectedFolderId) {
+                viewModel.selectFolder(folder.id)
+            })
+        }
+    }
+
+    private fun renderStories() {
+        val row = storiesRow ?: return
+        row.removeAllViews()
+        stories.forEach { story ->
+            row.addView(themedButton("Истории: ${story.title}") { viewModel.openStory(story) })
+        }
+    }
+
+    private fun updateArchiveButton() {
+        archiveButton?.text = "Архив ($deletedCount)"
+    }
+
+    private fun syncMessageInput() {
+        messageInputField?.let { field ->
+            if (field.text.toString() != messageInput) {
+                field.setText(messageInput)
+                field.setSelection(messageInput.length)
+            }
+        }
     }
 
     private val textScale: Float
@@ -280,15 +435,17 @@ class MainActivity : Activity() {
             }
             state is TelegramAuthState.WaitQrCode -> {
                     box.addView(sectionTitle("Вход по QR-коду"))
-                    val bitmap = qrBitmap(state.link)
-                    if (bitmap != null) {
-                        box.addView(ImageView(this).apply {
+                    ensureQrCode(state.link)
+                    val bitmap = qrCodeBitmap
+                    when {
+                        bitmap != null -> box.addView(ImageView(this).apply {
                             setImageBitmap(bitmap)
                             layoutParams = LinearLayout.LayoutParams(dp(260), dp(260))
                             scaleType = ImageView.ScaleType.CENTER_INSIDE
                         })
-                    } else {
-                        box.addView(themedText("Не удалось создать QR-код. Попробуйте вход по номеру.", 15f))
+                        qrCodeLink == state.link && !qrCodeInFlight ->
+                            box.addView(themedText("Не удалось создать QR-код. Попробуйте вход по номеру.", 15f))
+                        else -> box.addView(themedText("Создаём QR-код...", 15f))
                     }
                     box.addView(themedText(state.link, 13f))
                     box.addView(themedButton("Войти по номеру") {
@@ -374,11 +531,16 @@ class MainActivity : Activity() {
         val box = verticalLayout(this, 0)
         box.addView(topBar("NekoAyu", showBack = false))
         val userName = currentUser?.fullName ?: "Не авторизован"
-        box.addView(themedText("$userName • ${connectionLabel()}", 14f))
+        val subtitle = themedText("$userName • ${connectionLabel()}", 14f)
+        homeSubtitle = subtitle
+        box.addView(subtitle)
         val phoneNumber = currentUser?.phoneNumber
         if (!settings.hidePhoneNumber && !phoneNumber.isNullOrBlank()) {
-            box.addView(themedText(phoneNumber, 14f))
+            val phoneView = themedText(phoneNumber, 14f)
+            homePhoneView = phoneView
+            box.addView(phoneView)
         }
+        updateHomeHeader()
         box.addView(themedInput("Поиск чатов", searchQuery) {
             searchQuery = it
             viewModel.updateSearchQuery(it)
@@ -386,33 +548,28 @@ class MainActivity : Activity() {
 
         if (settings.showFolderTabs) {
             val folderScroll = HorizontalScrollView(this)
-            val folderRow = horizontalLayout(this, 4)
-            val folderItems = folders.ifEmpty {
-                FolderCategory.values().map { ChatFolderTab(it.id, it.title) }
-            }
-            folderItems.forEach { folder ->
-                folderRow.addView(themedButton(folder.title + if (folder.unreadCount > 0) " (${folder.unreadCount})" else "", primary = folder.id == selectedFolderId) {
-                    viewModel.selectFolder(folder.id)
-                })
-            }
-            folderScroll.addView(folderRow)
+            val tabsRow = horizontalLayout(this, 4)
+            folderRow = tabsRow
+            renderFolderTabs()
+            folderScroll.addView(tabsRow)
             box.addView(folderScroll)
         }
 
         if (settings.showStoriesBar && stories.isNotEmpty()) {
             val storyScroll = HorizontalScrollView(this)
-            val storyRow = horizontalLayout(this, 4)
-            stories.forEach { story ->
-                storyRow.addView(themedButton("Истории: ${story.title}") { viewModel.openStory(story) })
-            }
-            storyScroll.addView(storyRow)
+            val storiesLine = horizontalLayout(this, 4)
+            storiesRow = storiesLine
+            renderStories()
+            storyScroll.addView(storiesLine)
             box.addView(storyScroll)
         }
 
         val list = ListView(this)
         list.divider = null
         list.dividerHeight = 0
-        list.adapter = ChatAdapter(chats)
+        val adapter = ChatAdapter(chats)
+        chatAdapter = adapter
+        list.adapter = adapter
         list.onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
             openChat(chats[position].id)
         }
@@ -426,7 +583,9 @@ class MainActivity : Activity() {
         actions.addView(themedButton("Тема") { viewModel.toggleDayNightQuick() })
         actions.addView(themedButton("Настройки") { openScreen(Screen.SETTINGS) })
         actions.addView(themedButton("Прокси") { openScreen(Screen.PROXIES) })
-        actions.addView(themedButton("Архив ($deletedCount)") { openScreen(Screen.ARCHIVE) })
+        val archiveAction = themedButton("Архив ($deletedCount)") { openScreen(Screen.ARCHIVE) }
+        archiveButton = archiveAction
+        actions.addView(archiveAction)
         actions.addView(themedButton("Обновить") { viewModel.refreshChats() })
         actions.addView(themedButton("Выйти") { viewModel.logOut() })
         actionsScroll.addView(actions)
@@ -456,7 +615,9 @@ class MainActivity : Activity() {
         val list = ListView(this)
         list.divider = null
         list.dividerHeight = 0
-        list.adapter = MessageAdapter(messages)
+        val adapter = MessageAdapter(messages)
+        messageAdapter = adapter
+        list.adapter = adapter
         list.onItemClickListener = AdapterView.OnItemClickListener { _, _, position, _ ->
             showMessageActions(messages[position])
         }
@@ -466,19 +627,22 @@ class MainActivity : Activity() {
         val input = themedInput("Сообщение", messageInput, InputTypes.TEXT_MULTI_LINE, singleLine = false) {
             messageInput = it
         }
+        messageInputField = input
         input.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         inputRow.addView(input)
-        inputRow.addView(themedButton("Фото") {
-            val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
-            startActivityForResult(intent, REQUEST_PHOTO)
-        })
+        inputRow.addView(themedButton("Фото") { openPhotoPicker() })
         inputRow.addView(themedButton("Отправить", primary = true) {
             if (messageInput.isBlank()) {
                 Toast.makeText(this, "Введите сообщение", Toast.LENGTH_SHORT).show()
             } else {
                 viewModel.sendMessage(chatId, messageInput) { result ->
                     if (result.isSuccess) {
-                        messageInput = ""
+                        // Do not clear a draft belonging to a different chat if
+                        // the user navigated away while TDLib was responding.
+                        if (activeChatId == chatId) {
+                            messageInput = ""
+                            syncMessageInput()
+                        }
                     } else {
                         Toast.makeText(
                             this,
@@ -486,7 +650,6 @@ class MainActivity : Activity() {
                             Toast.LENGTH_LONG
                         ).show()
                     }
-                    render()
                 }
             }
         })
@@ -719,53 +882,115 @@ class MainActivity : Activity() {
         box.addView(topBar("Удалённые сообщения ($deletedCount)"))
         val list = ListView(this)
         list.divider = null
-        list.adapter = ArchiveAdapter(deletedMessages)
+        val adapter = ArchiveAdapter(deletedMessages)
+        archiveAdapter = adapter
+        list.adapter = adapter
         box.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         box.addView(themedButton("Очистить архив") { viewModel.clearDeletedArchive() })
         return box
     }
 
-    private inner class ChatAdapter(private val items: List<ChatSummary>) : BaseAdapter() {
+    private class ChatRowHolder(
+        val row: LinearLayout,
+        val title: TextView,
+        val preview: TextView,
+        val meta: TextView
+    )
+
+    private class MessageRowHolder(
+        val row: LinearLayout,
+        val sender: TextView,
+        val body: TextView,
+        val original: TextView,
+        val badges: TextView
+    )
+
+    private class ArchiveRowHolder(
+        val row: LinearLayout,
+        val title: TextView,
+        val body: TextView
+    )
+
+    private inner class ChatAdapter(private var items: List<ChatSummary>) : BaseAdapter() {
+        fun update(newItems: List<ChatSummary>) {
+            items = newItems
+            notifyDataSetChanged()
+        }
+
         override fun getCount() = items.size
         override fun getItem(position: Int) = items[position]
         override fun getItemId(position: Int) = items[position].id
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val p = palette
+            val holder = convertView?.tag as? ChatRowHolder ?: run {
+                val row = verticalLayout(this@MainActivity, 10)
+                val title = themedText("", 17f, true)
+                val preview = themedText("", 14f)
+                val meta = themedText("", 13f)
+                row.addView(title)
+                row.addView(preview)
+                row.addView(meta)
+                ChatRowHolder(row, title, preview, meta).also { row.tag = it }
+            }
             val item = items[position]
-            val row = verticalLayout(this@MainActivity, 10)
-            row.setBackgroundColor(p.surface)
-            row.addView(themedText(item.title + if (item.isVerified) " ✓" else "", 17f, true))
-            row.addView(themedText(item.lastMessagePreview.ifBlank { "Нет сообщений" }, 14f))
+            val p = palette
+            holder.row.setBackgroundColor(p.surface)
+            holder.title.text = item.title + if (item.isVerified) " ✓" else ""
+            holder.title.setTextColor(p.text)
+            holder.preview.text = item.lastMessagePreview.ifBlank { "Нет сообщений" }
+            holder.preview.setTextColor(p.text)
             val meta = buildString {
                 if (item.unreadCount > 0) append(" • ${item.unreadCount} новых")
                 if (item.isPinned) append(" • закреплён")
                 if (item.hasDeletedArchive) append(" • есть архив")
             }
-            if (meta.isNotEmpty()) row.addView(themedText(meta, 13f))
-            return row
+            holder.meta.text = meta
+            holder.meta.setTextColor(p.muted)
+            holder.meta.visibility = if (meta.isEmpty()) View.GONE else View.VISIBLE
+            return holder.row
         }
     }
 
-    private inner class MessageAdapter(private val items: List<ChatMessage>) : BaseAdapter() {
+    private inner class MessageAdapter(private var items: List<ChatMessage>) : BaseAdapter() {
+        private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+        fun update(newItems: List<ChatMessage>) {
+            items = newItems
+            notifyDataSetChanged()
+        }
+
         override fun getCount() = items.size
         override fun getItem(position: Int) = items[position]
         override fun getItemId(position: Int) = items[position].id
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val p = palette
+            val holder = convertView?.tag as? MessageRowHolder ?: run {
+                val row = verticalLayout(this@MainActivity, 10)
+                val sender = themedText("", 13f, true)
+                val body = themedText("", 16f)
+                val original = themedText("", 13f)
+                val badges = themedText("", 12f)
+                row.addView(sender)
+                row.addView(body)
+                row.addView(original)
+                row.addView(badges)
+                MessageRowHolder(row, sender, body, original, badges).also { row.tag = it }
+            }
             val item = items[position]
-            val row = verticalLayout(this@MainActivity, 10)
-            row.background = roundedBackground(
+            val p = palette
+            holder.row.background = roundedBackground(
                 this@MainActivity,
                 if (item.isOutgoing) p.outgoing else p.incoming,
                 settings.bubbleRadiusDp
             )
-            if (!item.isOutgoing) row.addView(themedText(item.senderName.ifBlank { "Пользователь" }, 13f, true))
+            holder.sender.text = item.senderName.ifBlank { "Пользователь" }
+            holder.sender.setTextColor(p.text)
+            holder.sender.visibility = if (item.isOutgoing) View.GONE else View.VISIBLE
             val body = item.translatedText ?: item.text
-            row.addView(themedText(body.ifBlank { mediaLabel(item.mediaType) }, 16f))
-            if (item.translatedText != null && item.text.isNotBlank()) {
-                row.addView(themedText("Оригинал: ${item.text}", 13f))
-            }
-            val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(item.timestampSec * 1000L))
+            holder.body.text = body.ifBlank { mediaLabel(item.mediaType) }
+            holder.body.setTextColor(p.text)
+            holder.original.text = "Оригинал: ${item.text}"
+            holder.original.setTextColor(p.muted)
+            holder.original.visibility = if (item.translatedText != null && item.text.isNotBlank()) View.VISIBLE else View.GONE
+            val time = timeFormat.format(Date(item.timestampSec * 1000L))
             val badges = buildString {
                 append(time)
                 if (item.isOutgoing) append(if (item.isRead) " ✓✓" else " ✓")
@@ -773,22 +998,37 @@ class MainActivity : Activity() {
                 if (item.isDeletedLocally) append(" • удалено")
                 if (item.reactions.isNotEmpty()) append(" ${item.reactions.joinToString(" ") { "${it.emoji}${it.count}" }}")
             }
-            row.addView(themedText(badges, 12f))
-            return row
+            holder.badges.text = badges
+            holder.badges.setTextColor(p.muted)
+            return holder.row
         }
     }
 
-    private inner class ArchiveAdapter(private val items: List<SavedMessageEntity>) : BaseAdapter() {
+    private inner class ArchiveAdapter(private var items: List<SavedMessageEntity>) : BaseAdapter() {
+        fun update(newItems: List<SavedMessageEntity>) {
+            items = newItems
+            notifyDataSetChanged()
+        }
+
         override fun getCount() = items.size
         override fun getItem(position: Int) = items[position]
         override fun getItemId(position: Int) = position.toLong()
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val holder = convertView?.tag as? ArchiveRowHolder ?: run {
+                val row = verticalLayout(this@MainActivity, 10)
+                val title = themedText("", 14f, true)
+                val body = themedText("", 16f)
+                row.addView(title)
+                row.addView(body)
+                ArchiveRowHolder(row, title, body).also { row.tag = it }
+            }
             val item = items[position]
-            val row = verticalLayout(this@MainActivity, 10)
-            row.setBackgroundColor(palette.surface)
-            row.addView(themedText("Чат ${item.chatId} • сообщение ${item.messageId}", 14f, true))
-            row.addView(themedText(item.textContent.ifBlank { mediaLabel(item.mediaType) }, 16f))
-            return row
+            holder.row.setBackgroundColor(palette.surface)
+            holder.title.text = "Чат ${item.chatId} • сообщение ${item.messageId}"
+            holder.title.setTextColor(palette.text)
+            holder.body.text = item.textContent.ifBlank { mediaLabel(item.mediaType) }
+            holder.body.setTextColor(palette.text)
+            return holder.row
         }
     }
 
@@ -803,8 +1043,27 @@ class MainActivity : Activity() {
         else -> "Сообщение"
     }
 
+    private fun ensureQrCode(link: String) {
+        if (qrCodeLink == link && (qrCodeBitmap != null || qrCodeInFlight)) return
+        qrCodeLink = link
+        qrCodeBitmap?.recycle()
+        qrCodeBitmap = null
+        qrCodeInFlight = true
+        val request = ++qrRequestId
+        uiScope.launch {
+            val bitmap = withContext(Dispatchers.Default) { qrBitmap(link) }
+            if (isDestroyed || request != qrRequestId || qrCodeLink != link) {
+                bitmap?.recycle()
+                return@launch
+            }
+            qrCodeInFlight = false
+            qrCodeBitmap = bitmap
+            scheduleRender()
+        }
+    }
+
     private fun qrBitmap(text: String): Bitmap? = try {
-        val size = 512
+        val size = 320
         val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size)
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         for (y in 0 until size) {
@@ -813,6 +1072,23 @@ class MainActivity : Activity() {
         bitmap
     } catch (error: Exception) {
         null
+    } catch (error: OutOfMemoryError) {
+        null
+    }
+
+    private fun openPhotoPicker() {
+        // ACTION_OPEN_DOCUMENT is available since API 19 and gives the
+        // ContentResolver a narrow URI grant without broad storage access.
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, REQUEST_PHOTO)
+        } catch (error: ActivityNotFoundException) {
+            Toast.makeText(this, "На устройстве нет программы для выбора фотографии", Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -822,7 +1098,10 @@ class MainActivity : Activity() {
             val chatId = activeChatId ?: return
             viewModel.sendPhoto(chatId, uri, messageInput) { result ->
                 if (result.isSuccess) {
-                    messageInput = ""
+                    if (activeChatId == chatId) {
+                        messageInput = ""
+                        syncMessageInput()
+                    }
                     Toast.makeText(this, "Фотография отправлена", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(
@@ -831,7 +1110,6 @@ class MainActivity : Activity() {
                         Toast.LENGTH_LONG
                     ).show()
                 }
-                render()
             }
         }
     }
@@ -849,7 +1127,11 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        isDestroyed = true
+        renderJob?.cancel()
         messageJob?.cancel()
+        qrCodeBitmap?.recycle()
+        qrCodeBitmap = null
         uiScope.cancel()
         viewModel.clear()
         super.onDestroy()

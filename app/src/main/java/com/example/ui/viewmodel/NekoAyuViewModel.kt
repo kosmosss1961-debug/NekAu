@@ -136,7 +136,7 @@ class NekoAyuViewModel(application: Application) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
-        tdLibManager.initialize()
+        tdLibManager.initializeAsync()
         viewModelScope.launch {
             settings.collect { current ->
                 tdLibManager.applySettings(current)
