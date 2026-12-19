@@ -90,6 +90,7 @@ class MainActivity : Activity() {
     private var messageInputFieldChatId: Long? = null
     private var qrCodeBitmap: Bitmap? = null
     private var qrCodeLink: String? = null
+    private var qrCodeFailedLink: String? = null
     private var qrCodeInFlight = false
     private var qrRequestId = 0
     private var isDestroyed = false
@@ -446,6 +447,14 @@ class MainActivity : Activity() {
                             layoutParams = LinearLayout.LayoutParams(dp(260), dp(260))
                             scaleType = ImageView.ScaleType.CENTER_INSIDE
                         })
+                        qrCodeFailedLink == state.link -> {
+                            box.addView(themedText("Не удалось создать QR-код. Попробуйте вход по номеру.", 15f))
+                            box.addView(themedButton("Повторить QR") {
+                                qrCodeFailedLink = null
+                                qrCodeLink = null
+                                render()
+                            })
+                        }
                         qrCodeLink == state.link && !qrCodeInFlight ->
                             box.addView(themedText("Не удалось создать QR-код. Попробуйте вход по номеру.", 15f))
                         else -> box.addView(themedText("Создаём QR-код...", 15f))
@@ -1049,8 +1058,11 @@ class MainActivity : Activity() {
     }
 
     private fun ensureQrCode(link: String) {
-        if (qrCodeLink == link && (qrCodeBitmap != null || qrCodeInFlight)) return
+        if (qrCodeLink == link &&
+            (qrCodeBitmap != null || qrCodeInFlight || qrCodeFailedLink == link)
+        ) return
         qrCodeLink = link
+        qrCodeFailedLink = null
         qrCodeBitmap?.recycle()
         qrCodeBitmap = null
         qrCodeInFlight = true
@@ -1063,6 +1075,7 @@ class MainActivity : Activity() {
             }
             qrCodeInFlight = false
             qrCodeBitmap = bitmap
+            if (bitmap == null) qrCodeFailedLink = link
             scheduleRender()
         }
     }

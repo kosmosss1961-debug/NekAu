@@ -16,8 +16,8 @@ android {
         // existing debug installation can be upgraded when signatures match.
         minSdk = 19
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.5.3"
+        versionCode = 5
+        versionName = "0.5.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

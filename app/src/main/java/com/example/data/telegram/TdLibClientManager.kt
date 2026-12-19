@@ -1380,7 +1380,12 @@ class TdLibClientManager private constructor(
     }
 
     private fun copyUriToCacheFile(uri: Uri): File? {
-        val outFile = File(context.cacheDir, "upload_${System.currentTimeMillis()}.jpg")
+        val outFile = try {
+            File.createTempFile("upload_", ".jpg", context.cacheDir)
+        } catch (error: Exception) {
+            Log.e(TAG, "Failed to create upload cache file", error)
+            return null
+        }
         return try {
             val input = context.contentResolver.openInputStream(uri) ?: return null
             input.use { source ->
